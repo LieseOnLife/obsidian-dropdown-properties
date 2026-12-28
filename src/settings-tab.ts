@@ -88,7 +88,7 @@ export class PriorityPropertySettingTab extends PluginSettingTab {
   private renderRow(setting: Setting, index: number): void {
     const level = this.draft[index];
     if (!level) return;
-    setting.setClass("priority-level-setting");
+    setting.setClass("dropdown-option-setting");
     const position = `level ${index + 1}`;
     setting.nameEl.empty();
     const pillEl = setting.nameEl.createSpan();
@@ -96,7 +96,7 @@ export class PriorityPropertySettingTab extends PluginSettingTab {
       // A blank label would collapse the pill.
       const shown = level.label.trim() === "" ? { ...level, label: "\u00a0" } : level;
       renderPill(pillEl, { kind: "level", index, level: shown }, this.draft);
-      pillEl.addClass("priority-pill-preview");
+      pillEl.addClass("dropdown-pill-preview");
       pillEl.removeAttribute("title");
     };
     paint();

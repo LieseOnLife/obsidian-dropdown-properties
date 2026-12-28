@@ -63,7 +63,8 @@ beforeEach(() => {
 /** The parts of an Obsidian element that a pill uses. It counts as attached to the document. */
 class FakeElement extends EventTarget {
   readonly isConnected = true;
-  readonly dataset = {};
+  readonly dataset: Record<string, string> = {};
+  text = "";
   readonly style = { setProperty: () => {}, removeProperty: () => {} };
   readonly children: FakeElement[] = [];
   createSpan(): FakeElement {
@@ -73,7 +74,9 @@ class FakeElement extends EventTarget {
   }
   empty(): void {}
   addClass(): void {}
-  setText(): void {}
+  setText(text: string): void {
+    this.text = text;
+  }
   getBoundingClientRect() {
     return { left: 0, bottom: 0 };
   }
@@ -125,22 +128,45 @@ const addMethod = (target: new () => object, name: string): void => {
   Object.defineProperty(target.prototype, name, { value: () => {}, configurable: true });
 };
 
+/** Installs the plugin and renders `value` as Obsidian would. `open` clicks the pill and returns its dropdown. */
+function renderValue(value: unknown) {
+  const { app, widgetFor } = appWith(results());
+  install(app);
+  const render = widgetFor(value).render as unknown as (
+    el: FakeElement,
+    value: unknown,
+    context: object,
+  ) => { finishPopoverEdit(): void };
+  const el = new FakeElement();
+  const onChange = vi.fn();
+  const pill = render(el, value, { onChange });
+  const pillEl = el.children[0];
+  const open = () => {
+    pillEl?.dispatchEvent(new Event("click"));
+    return menus.at(-1);
+  };
+  return { pill, pillEl, onChange, open };
+}
+
+describe("a true or false value", () => {
+  it.each([true, false])("shows %s as unmatched, and changes only when a level is picked", (value) => {
+    const { pillEl, onChange, open } = renderValue(value);
+    expect(pillEl?.dataset.dropdownKind).toBe("unknown");
+    expect(pillEl?.text).toBe(String(value));
+
+    const menu = open();
+    expect(menu?.open).toBe(true);
+    expect(onChange).not.toHaveBeenCalled();
+
+    menu?.clicks[2]?.();
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("2 - High");
+    expect(pillEl?.dataset.dropdownKind).toBe("level");
+  });
+});
+
 describe("finishPopoverEdit", () => {
   it("closes an open dropdown, whose items then write nothing", () => {
-    const { app, widgetFor } = appWith(results());
-    install(app);
-    const render = widgetFor("2 - High").render as unknown as (
-      el: FakeElement,
-      value: unknown,
-      context: object,
-    ) => { finishPopoverEdit(): void };
-    const el = new FakeElement();
-    const onChange = vi.fn();
-    const pill = render(el, "2 - High", { onChange });
-    const open = () => {
-      el.children[0]?.dispatchEvent(new Event("click"));
-      return menus.at(-1);
-    };
+    const { pill, onChange, open } = renderValue("2 - High");
 
     const closed = open();
     expect(closed?.open).toBe(true);

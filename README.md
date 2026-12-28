@@ -1,28 +1,28 @@
-# Priority Property
+# Dropdown Properties
 
-An Obsidian plugin that shows a note's `priority` property as a colored pill. Click the pill to pick a level from a dropdown.
+An Obsidian plugin that shows properties with a limited set of choices as colored pills. Click a pill to pick from a dropdown. For now it works on one property, `priority`.
 
 <img src="docs/screenshots/properties.png" width="488" alt="The Properties panel of a note called Repaint the shed. The priority property is a pink pill that says 3 - Medium.">
 
 ## Install
 
-You need Obsidian 1.15.1 or later. The plugin isn't in Obsidian's community plugin list, so install it by hand or with BRAT. BRAT needs a published release. If the [Releases page](https://github.com/LieseOnLife/obsidian-priority-property/releases) is empty, build the plugin and install it by hand.
+You need Obsidian 1.15.1 or later. The plugin isn't in Obsidian's community plugin list, so install it by hand or with BRAT. BRAT needs a published release. If the [Releases page](https://github.com/LieseOnLife/obsidian-dropdown-properties/releases) is empty, build the plugin and install it by hand.
 
 ### By hand
 
 1. Get `main.js`, `manifest.json` and `styles.css`. Either download them from the latest release, or build them: clone this repository and run `npm ci` and `npm run build` in it (use [Node.js 26](#development)). The three files are then in the repository folder.
-2. Open your vault's configuration folder: `.obsidian`, unless you changed it. It's hidden, so your file manager may not show it. Inside it, create the folder `plugins/priority-property/` and put the three files there.
+2. Open your vault's configuration folder: `.obsidian`, unless you changed it. It's hidden, so your file manager may not show it. Inside it, create the folder `plugins/dropdown-properties/` and put the three files there.
 3. Restart Obsidian.
-4. Go to **Settings → Community plugins**. Turn on community plugins if they're off, then switch on **Priority Property**.
+4. Go to **Settings → Community plugins**. Turn on community plugins if they're off, then switch on **Dropdown Properties**.
 
 ### With BRAT
 
 [BRAT](https://github.com/TfTHacker/obsidian42-brat) is a community plugin that installs other plugins from GitHub and can keep them up to date.
 
 1. Install and enable BRAT.
-2. In BRAT's settings, choose **Add beta plugin** and enter `LieseOnLife/obsidian-priority-property`.
+2. In BRAT's settings, choose **Add beta plugin** and enter `LieseOnLife/obsidian-dropdown-properties`.
 3. Pick the latest version and choose **Add plugin**.
-4. If it isn't on yet, switch on **Priority Property** under **Settings → Community plugins**.
+4. If it isn't on yet, switch on **Dropdown Properties** under **Settings → Community plugins**.
 
 ## Usage
 
@@ -51,27 +51,24 @@ A Bases table with a `note.priority` column shows the same pills. Picking a leve
 
 ### Values that aren't a level
 
-Showing a value that isn't one of your labels doesn't change it in the note.
+Showing a value that isn't one of your labels doesn't change it in the note. Click the pill to pick a level instead.
 
-<img src="docs/screenshots/unmatched.png" width="362" alt="Two table rows. One pill says urgent and has a red outline. The other says Legacy: true and has a dashed outline.">
-
-- **Dashed outline**, such as `Legacy: true`: an old `true` or `false` checkbox value. See [Migrate](#migrate).
-- **Red outline**: anything else, such as `urgent`, `2` or a list. Labels must match exactly, so `2 - high` isn't `2 - High`.
+- **Red outline**: any other value, such as `urgent`, `2`, a list, or `true` or `false` from a checkbox. Labels must match exactly, so `2 - high` isn't `2 - High`.
 - **Pick priority**: the note has no priority yet.
 
 ### Sorting
 
-Levels are stored as text, so Bases and Dataview sort them by label: alphabetically, except that Bases compares numbers by their value. The order in the plugin's settings doesn't affect sorting. It sets the order of the dropdown, and which level [Migrate](#migrate) suggests for `true`.
+Levels are stored as text, so Bases and Dataview sort them by label: alphabetically, except that Bases compares numbers by their value. The order in the plugin's settings doesn't affect sorting. It sets the order of the dropdown.
 
 With the default labels, an ascending sort puts `0 - top` first. If you write your own labels, start each with a number to keep them in order. Without numbers, `High`, `Low` and `Medium` sort in that order.
 
 When numbers have different lengths, Bases puts `2 - Soon` before `10 - Someday`, and Dataview puts it after. If you use Dataview, give every number as many digits as your highest one: with ten levels, `01`, `02`, up to `10`.
 
-If some notes in a Bases table still have `true` or `false`, the sort can come out in the wrong order, so [migrate](#migrate) those first. Without them, notes with an empty or missing priority came last in both ascending and descending order in Obsidian 1.15.1.
+If some notes in a Bases table still have `true` or `false`, the sort can come out in the wrong order until you pick a level for each. Without them, notes with an empty or missing priority came last in both ascending and descending order in Obsidian 1.15.1.
 
 ## Settings
 
-Under **Settings → Priority Property** you can rename, recolor, add, delete and reorder the levels. There's no save button: changes save on their own, and open pills update. The levels are for this vault only.
+Under **Settings → Dropdown Properties** you can rename, recolor, add, delete and reorder the levels. There's no save button: changes save on their own, and open pills update. The levels are for this vault only.
 
 <img src="docs/screenshots/settings.png" width="710" alt="The settings tab. Each of the six levels has a pill, a label field, a color swatch, and buttons to move it up, move it down or delete it. Below are Add level and Reset levels.">
 
@@ -81,30 +78,13 @@ Under **Settings → Priority Property** you can rename, recolor, add, delete an
 - If Obsidian can't write the settings file, a message says your changes will be lost on restart.
 - **Reset levels** brings back the six default levels after asking you to confirm.
 
-## Migrate
-
-If you used `priority` as a checkbox, the command **Migrate true/false priority values** turns those values into levels or removes them.
-
-**Back up your vault first: the plugin can't undo a migration.**
-
-<img src="docs/screenshots/migrate.png" width="560" alt="The Migrate dialog. True changes to 1 - Highest and false to Remove the property. Below, four notes are listed with their old and new values, above the buttons Migrate 4 notes and Cancel.">
-
-1. Run the command from the command palette. It lists every note whose `priority` is `true` or `false`, with what each value becomes.
-2. Under **Change true to** and **Change false to**, choose a level or **Remove the property**. At first, `true` becomes your second level (or your only one) and `false` is removed.
-3. Press the button that counts the notes in the list, such as **Migrate 4 notes**. Nothing changes before that. At the end you see how many notes changed, and which ones were skipped or failed. Keep the plugin on until then: turning it off stops the migration partway, with no report.
-
-Only real `true` and `false` values count, not text such as `"true"`. A note is left alone if its priority no longer matches the list, or if it was moved or deleted.
-
-Obsidian rewrites the whole properties block of each note it changes. YAML comments are lost, and quotes and spacing can change. The other properties keep their values, and the text of the note stays as it is. If `priority` was the only property and you remove it, the empty block goes too.
-
 ## Limits
 
 - **An Obsidian update can break it.** Obsidian has no official way to change how a property looks, so the plugin relies on Obsidian's internal code. It was tested on Obsidian 1.15.1 and 1.16.2. When it starts, it checks that code. If it finds a change it can't handle, it shows a message and leaves you the standard editor. The check can't catch every change: if properties or notes misbehave after an update, turn the plugin off. Your notes are plain text either way.
 - **Some places don't show the pill:** the raw YAML in Source mode, and formula or file columns in Bases.
-- **Migrating can't be undone**, and it rewrites the properties block of each note it changes. See [Migrate](#migrate).
 - **It hasn't been tested on mobile.** Obsidian lets you install it there.
 
-The plugin doesn't change the property's type in Obsidian. If you had set it to Checkbox, it stays Checkbox, even after a migration. Disable the plugin and `priority` shows the standard editor again.
+The plugin doesn't change the property's type in Obsidian. If you had set it to Checkbox, it stays Checkbox. Disable the plugin and `priority` shows the standard editor again.
 
 ## Development
 

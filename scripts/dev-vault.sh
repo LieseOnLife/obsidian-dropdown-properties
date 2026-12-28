@@ -8,8 +8,8 @@
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-state="$HOME/.local/state/priority-property"
-plugin_id="priority-property"
+state="$HOME/.local/state/dropdown-properties"
+plugin_id="dropdown-properties"
 
 (cd "$repo" && npm run build --silent)
 
@@ -42,8 +42,8 @@ seed_vault() {
       | put "$dir/notes/Level ${label%% *}.md"
   done
   note() { printf -- '---\n%s\nstatus: open\n---\n%s\n' "$2" "$3" | put "$dir/notes/$1.md"; }
-  note "Legacy true" "priority: true" "Old checkbox value."
-  note "Legacy false" "priority: false" "Old checkbox value."
+  note "Unknown true" "priority: true" "A checkbox value."
+  note "Unknown false" "priority: false" "A checkbox value."
   note "Unknown number" "priority: 2" "A YAML number, not a label."
   note "Unknown list" $'priority:\n  - 2 - High\n  - 3 - Medium' "A list."
   note "Unknown case" "priority: 2 - high" "Lowercase h: no exact match."

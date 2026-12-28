@@ -1,5 +1,4 @@
 import { Notice, Plugin } from "obsidian";
-import { MigrateModal } from "./migrate";
 import { DEFAULT_SETTINGS, settingsFromData, type PriorityPropertySettings } from "./settings";
 import { PriorityPropertySettingTab } from "./settings-tab";
 import { installPriorityWidget, refreshWidgets } from "./widget";
@@ -18,13 +17,6 @@ export default class PriorityPropertyPlugin extends Plugin {
       this.saveWarning = null;
     });
     this.addSettingTab(new PriorityPropertySettingTab(this.app, this));
-    const migrateModal = new MigrateModal(this.app, this);
-    this.register(() => migrateModal.unload());
-    this.addCommand({
-      id: "migrate-legacy",
-      name: "Migrate true/false priority values",
-      callback: () => migrateModal.open(),
-    });
   }
 
   async loadSettings(): Promise<void> {
@@ -53,7 +45,7 @@ export default class PriorityPropertyPlugin extends Plugin {
     // Obsidian shows a Notice in the active window, usually Settings, and it goes when that window closes.
     const shownIn = activeWindow;
     const warning = new Notice(
-      "Priority Property couldn't save your levels. They work until Obsidian restarts, then they're lost. " +
+      "Dropdown Properties couldn't save your levels. They work until Obsidian restarts, then they're lost. " +
         `Check that ${this.manifest.dir}/data.json can be read and written and the disk isn't full, then edit a level to save again.`,
       0,
     );

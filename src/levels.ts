@@ -15,7 +15,6 @@ export const DEFAULT_LEVELS: readonly PriorityLevel[] = [
 
 export type PriorityMatch =
   | { kind: "level"; index: number; level: PriorityLevel }
-  | { kind: "legacy"; value: boolean }
   | { kind: "empty" }
   | { kind: "unknown"; raw: unknown };
 
@@ -25,7 +24,6 @@ export type PriorityMatch =
  */
 export function matchPriority(value: unknown, levels: readonly PriorityLevel[]): PriorityMatch {
   if (value === undefined || value === null || value === "") return { kind: "empty" };
-  if (typeof value === "boolean") return { kind: "legacy", value };
   if (typeof value === "string") {
     const index = levels.findIndex((level) => level.label === value);
     const level = levels[index];
