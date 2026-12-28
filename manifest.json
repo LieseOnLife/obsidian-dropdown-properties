@@ -3,7 +3,7 @@
   "name": "Dropdown Properties",
   "version": "0.1.0",
   "minAppVersion": "1.15.1",
-  "description": "Turns configured properties into color-coded pills with a dropdown of options.",
+  "description": "Turns the priority property into a color-coded pill with a dropdown of options.",
   "author": "Saje Liese",
   "authorUrl": "https://github.com/LieseOnLife",
   "isDesktopOnly": false
