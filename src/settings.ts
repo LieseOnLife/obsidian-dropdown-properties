@@ -17,6 +17,6 @@ export function settingsFromData(data: unknown): PriorityPropertySettings {
   if (Array.isArray(levels) && levels.length > 0 && levels.every(isPriorityLevel)) {
     return { levels: levels.map(({ label, color }) => ({ label, color })) };
   }
-  if (levels !== undefined) console.warn("Priority Property: saved levels are invalid, using the defaults");
+  if (levels !== undefined) console.warn("Dropdown Properties: saved levels are invalid, using the defaults");
   return structuredClone(DEFAULT_SETTINGS);
 }

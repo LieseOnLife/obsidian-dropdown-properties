@@ -69,10 +69,6 @@ describe("matchPriority", () => {
     },
   );
 
-  it.each([true, false])("treats boolean %s as legacy", (value) => {
-    expect(matchPriority(value, DEFAULT_LEVELS)).toEqual({ kind: "legacy", value });
-  });
-
   it.each([undefined, null, ""])("treats %j as empty", (value) => {
     expect(matchPriority(value, DEFAULT_LEVELS)).toEqual({ kind: "empty" });
   });
@@ -85,8 +81,15 @@ describe("matchPriority", () => {
     ["a trailing space", "2 - High "],
     ["a list", ["2 - High"]],
     ["the string \"true\"", "true"],
+    ["the boolean true", true],
+    ["the boolean false", false],
   ])("treats %s as unknown and keeps the raw value", (_name, raw) => {
     expect(matchPriority(raw, DEFAULT_LEVELS)).toEqual({ kind: "unknown", raw });
+  });
+
+  it.each([true, false])("keeps the boolean %s unknown when a level has the same text", (value) => {
+    const levels = [{ label: String(value), color: "#000000" }];
+    expect(matchPriority(value, levels)).toEqual({ kind: "unknown", raw: value });
   });
 
   it("matches against the levels it's given, not the defaults", () => {

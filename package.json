@@ -1,8 +1,8 @@
 {
-  "name": "obsidian-priority-property",
+  "name": "obsidian-dropdown-properties",
   "version": "0.1.0",
   "private": true,
-  "description": "Obsidian plugin: the priority property as a color-coded pill with a level dropdown.",
+  "description": "Obsidian plugin: the priority property as a color-coded pill with a dropdown of options.",
   "license": "MIT",
   "type": "module",
   "scripts": {

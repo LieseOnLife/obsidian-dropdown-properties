@@ -1,4 +1,4 @@
-.priority-pill {
+.dropdown-pill {
   display: inline-block;
   /* A long raw value wraps inside its cell instead of being cut off at the edge. */
   max-width: 100%;
@@ -11,43 +11,36 @@
   font-weight: var(--font-semibold);
   line-height: 1.6;
   cursor: pointer;
-  background-color: var(--priority-bg, var(--background-modifier-hover));
-  color: var(--priority-fg, var(--text-normal));
+  background-color: var(--dropdown-bg, var(--background-modifier-hover));
+  color: var(--dropdown-fg, var(--text-normal));
 }
 
-.priority-pill-preview {
+.dropdown-pill-preview {
   cursor: default;
 }
 
 /* Obsidian halves the controls' width while a row shows an error, which wraps the buttons. */
-.priority-level-setting.is-invalid .setting-item-control {
+.dropdown-option-setting.is-invalid .setting-item-control {
   max-width: none;
 }
 
 /* The error's length must not widen the controls, or they squeeze the pill. */
-.priority-level-setting .setting-item-error {
+.dropdown-option-setting .setting-item-error {
   contain: inline-size;
 }
 
-.priority-pill:focus-visible {
+.dropdown-pill:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 1px;
 }
 
-.priority-pill[data-priority-kind="legacy"] {
-  border-style: dashed;
-  border-color: var(--text-muted);
-  color: var(--text-muted);
-  font-style: italic;
-}
-
-.priority-pill[data-priority-kind="unknown"] {
+.dropdown-pill[data-dropdown-kind="unknown"] {
   border-color: var(--text-error);
   background-color: transparent;
   color: var(--text-error);
 }
 
-.priority-pill[data-priority-kind="empty"] {
+.dropdown-pill[data-dropdown-kind="empty"] {
   border-style: dashed;
   border-color: var(--background-modifier-border);
   background-color: transparent;
@@ -55,46 +48,15 @@
   font-weight: var(--font-normal);
 }
 
-.metadata-property-value > .priority-pill {
+.metadata-property-value > .dropdown-pill {
   margin: var(--size-2-1) var(--size-4-1);
   min-width: 0;
   max-width: calc(100% - 2 * var(--size-4-1));
 }
 
 /* Bases rows have a fixed height, so a long value ends in an ellipsis there instead of wrapping. */
-.bases-table-cell > .priority-pill {
+.bases-table-cell > .dropdown-pill {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.priority-migrate-list {
-  max-height: 40vh;
-  margin: var(--size-4-2) 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-}
-
-.priority-migrate-list > li {
-  display: flex;
-  align-items: center;
-  gap: var(--size-4-2);
-  padding: var(--size-2-2) 0;
-  border-bottom: 1px solid var(--background-modifier-border);
-}
-
-.priority-migrate-path {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-/* A long label can't push the note's path out of view. */
-.priority-migrate-list .priority-pill-preview {
-  max-width: 50%;
-}
-
-.priority-migrate p:focus {
-  outline: none;
 }

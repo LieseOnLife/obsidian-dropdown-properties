@@ -19,7 +19,7 @@ import { PROPERTY_NAME } from "./settings";
  * not repaint open cells after a color edit. Bases also renders cells before attaching them, so
  * "not in the document" doesn't mean "gone": pills are held weakly and leave with their element.
  */
-export const PRIORITY_TYPE = "priority-level";
+export const PRIORITY_TYPE = "dropdown-property";
 
 interface WidgetContext {
   app: App;
@@ -103,7 +103,7 @@ function unknownSharedMethod(text: Record<string, unknown>, checkbox: Record<str
 }
 
 /** Text for anything thrown; `String()` itself throws on a value like `Object.create(null)`. */
-export function errorText(err: unknown): string {
+function errorText(err: unknown): string {
   try {
     return String(err);
   } catch {
@@ -133,7 +133,7 @@ function checkTypeManager(app: App): CheckedManager | string {
   const { getTypeInfo } = mtm;
   if (typeof getTypeInfo !== "function") return "getTypeInfo is not a function";
   if (typeof mtm.trigger !== "function") return "trigger is not a function";
-  // Labels render through the text widget, old true/false values through the checkbox.
+  // Labels render through the text widget, true/false values through the checkbox.
   const text = checkWidget(app, mtm.registeredTypeWidgets?.text);
   if (typeof text === "string") return `the built-in text widget ${text}`;
   const checkbox = checkWidget(app, mtm.registeredTypeWidgets?.checkbox);
@@ -153,9 +153,9 @@ function checkTypeManager(app: App): CheckedManager | string {
 }
 
 function showMismatch(reason: string): void {
-  console.warn(`Priority Property: disabled, ${reason}`);
+  console.warn(`Dropdown Properties: disabled, ${reason}`);
   new Notice(
-    `Priority Property can't hook into this version of Obsidian (${reason}). ` +
+    `Dropdown Properties can't hook into this version of Obsidian (${reason}). ` +
       "The priority property keeps its normal editor.",
   );
 }
@@ -166,20 +166,16 @@ function showMismatch(reason: string): void {
  */
 export function renderPill(el: HTMLElement, match: PriorityMatch, levels: readonly PriorityLevel[]): void {
   el.empty();
-  el.addClass("priority-pill");
-  el.dataset.priorityKind = match.kind;
-  el.style.removeProperty("--priority-bg");
-  el.style.removeProperty("--priority-fg");
+  el.addClass("dropdown-pill");
+  el.dataset.dropdownKind = match.kind;
+  el.style.removeProperty("--dropdown-bg");
+  el.style.removeProperty("--dropdown-fg");
   switch (match.kind) {
     case "level":
-      el.style.setProperty("--priority-bg", match.level.color);
-      el.style.setProperty("--priority-fg", textColorFor(match.level.color));
+      el.style.setProperty("--dropdown-bg", match.level.color);
+      el.style.setProperty("--dropdown-fg", textColorFor(match.level.color));
       el.setText(match.level.label);
       el.title = `Priority: ${match.level.label}. Click to change.`;
-      break;
-    case "legacy":
-      el.setText(`Legacy: ${String(match.value)}`);
-      el.title = `Old true/false priority value: ${String(match.value)}. Click to pick a level.`;
       break;
     case "unknown": {
       const text = describeRaw(match.raw);

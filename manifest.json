@@ -1,9 +1,9 @@
 {
-  "id": "priority-property",
-  "name": "Priority Property",
+  "id": "dropdown-properties",
+  "name": "Dropdown Properties",
   "version": "0.1.0",
   "minAppVersion": "1.15.1",
-  "description": "Turns the priority property into a color-coded pill with a dropdown of priority levels.",
+  "description": "Turns the priority property into a color-coded pill with a dropdown of options.",
   "author": "Saje Liese",
   "authorUrl": "https://github.com/LieseOnLife",
   "isDesktopOnly": false
