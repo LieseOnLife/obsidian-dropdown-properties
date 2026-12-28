@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the plugin, (re)creates the two scratch vaults with seed notes, links the build into
 # each, opens them in Obsidian and enables the plugin. Re-running resets the seed notes.
+# The notes also have varied `status` values, to try a second configured property on.
 #   dropdown-properties-test-vault:   priority type inferred (checkbox, from the true/false notes)
 #   dropdown-properties-test-vault-2: priority explicitly assigned checkbox in .obsidian/types.json
 # Obsidian names a vault after its folder, and the CLI picks one by that name.
@@ -38,17 +39,19 @@ seed_vault() {
   printf '{"types":%s}\n' "$types" | put "$dir/.obsidian/types.json"
 
   local labels=("0 - top" "1 - Highest" "2 - High" "3 - Medium" "4 - Low" "5 - Lowest")
-  for label in "${labels[@]}"; do
-    printf -- '---\npriority: %s\nstatus: open\n---\nSeeded with a default level.\n' "$label" \
-      | put "$dir/notes/Level ${label%% *}.md"
+  local statuses=("open" "in progress" "blocked" "done" "open" "in progress")
+  # note <file name> <priority line> <status line> <body>
+  note() { printf -- '---\n%s\n%s\n---\n%s\n' "$2" "$3" "$4" | put "$dir/notes/$1.md"; }
+  local i
+  for i in "${!labels[@]}"; do
+    note "Option ${labels[i]%% *}" "priority: ${labels[i]}" "status: ${statuses[i]}" "Seeded with a default option."
   done
-  note() { printf -- '---\n%s\nstatus: open\n---\n%s\n' "$2" "$3" | put "$dir/notes/$1.md"; }
-  note "Unknown true" "priority: true" "A checkbox value."
-  note "Unknown false" "priority: false" "A checkbox value."
-  note "Unknown number" "priority: 2" "A YAML number, not a label."
-  note "Unknown list" $'priority:\n  - 2 - High\n  - 3 - Medium' "A list."
-  note "Unknown case" "priority: 2 - high" "Lowercase h: no exact match."
-  note "Empty" "priority:" "Empty value."
+  note "Unknown true" "priority: true" "status: open" "A checkbox value."
+  note "Unknown false" "priority: false" "status: false" "Checkbox values."
+  note "Unknown number" "priority: 2" "status: 0" "YAML numbers, not labels."
+  note "Unknown list" $'priority:\n  - 2 - High\n  - 3 - Medium' $'status:\n  - open\n  - blocked' "Lists."
+  note "Unknown case" "priority: 2 - high" "status: Open" "Other capitals: no exact match."
+  note "Empty" "priority:" "status:" "Empty values."
   printf -- '---\nstatus: open\n---\nNo priority property.\n' | put "$dir/notes/No priority.md"
 
   put "$dir/Priorities.base" <<'EOF'

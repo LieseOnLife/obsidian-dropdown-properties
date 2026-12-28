@@ -1,6 +1,6 @@
 # Dropdown Properties
 
-An Obsidian plugin that shows properties with a limited set of choices as colored pills. Click a pill to pick from a dropdown. For now it works on one property, `priority`.
+An Obsidian plugin that shows properties with a limited set of choices as colored pills. Click a pill to pick from a dropdown, or to clear the value. It starts with one property, `priority`.
 
 <img src="docs/screenshots/properties.png" width="488" alt="The Properties panel of a note called Repaint the shed. The priority property is a pink pill that says 3 - Medium.">
 
@@ -28,13 +28,13 @@ You need Obsidian 1.15.1 or later. The plugin isn't in Obsidian's community plug
 
 Add a property called `priority` to a note. It shows as a pill in the Properties panel, in Reading view and Live Preview.
 
-Click the pill, or focus it and press Enter or Space, to open the dropdown. Picking a level saves its label as plain text in the note, for example `priority: 2 - High`. Closing the dropdown without picking changes nothing.
+Click the pill, or focus it and press Enter or Space, to open the dropdown. Picking an option saves its label as plain text in the note, for example `priority: 2 - High`. **Clear**, below the options, empties the property but keeps it in the note. It only shows when there's a value to clear. Closing the dropdown without picking changes nothing.
 
-<img src="docs/screenshots/dropdown.png" width="354" alt="The open dropdown under a priority pill, with six levels from 0 - top in dark pink to 5 - Lowest in pale pink. 3 - Medium has a check mark.">
+<img src="docs/screenshots/dropdown.png" width="354" alt="The open dropdown under a priority pill, with six options from 0 - top in dark pink to 5 - Lowest in pale pink. 3 - Medium has a check mark.">
 
-These are the default levels. You can change them in [Settings](#settings).
+These are the default options. You can change them in [Settings](#settings).
 
-| Level | Color |
+| Option | Color |
 |---|---|
 | `0 - top` | `#ad1457` |
 | `1 - Highest` | `#d81b60` |
@@ -45,38 +45,49 @@ These are the default levels. You can change them in [Settings](#settings).
 
 ### In Bases
 
-A Bases table with a `note.priority` column shows the same pills. Picking a level there saves it to that row's note.
+A Bases table with a `note.priority` column shows the same pills. Picking an option there saves it to that row's note, and **Clear** empties it. Scrolling closes the dropdown.
 
 <img src="docs/screenshots/bases.png" width="652" alt="A Bases table of six household jobs, sorted by priority from 0 - top to 5 - Lowest, each with its colored pill.">
 
-### Values that aren't a level
+### Values that aren't an option
 
-Showing a value that isn't one of your labels doesn't change it in the note. Click the pill to pick a level instead.
+Showing a value that isn't one of your labels doesn't change it in the note. Click the pill to pick an option instead.
 
 - **Red outline**: any other value, such as `urgent`, `2`, a list, or `true` or `false` from a checkbox. Labels must match exactly, so `2 - high` isn't `2 - High`.
 - **Pick priority**: the note has no priority yet.
 
 ### Sorting
 
-Levels are stored as text, so Bases and Dataview sort them by label: alphabetically, except that Bases compares numbers by their value. The order in the plugin's settings doesn't affect sorting. It sets the order of the dropdown.
+Options are stored as text, so Bases and Dataview sort them by label: alphabetically, except that Bases compares numbers by their value. The order in the plugin's settings doesn't affect sorting. It sets the order of the dropdown.
 
 With the default labels, an ascending sort puts `0 - top` first. If you write your own labels, start each with a number to keep them in order. Without numbers, `High`, `Low` and `Medium` sort in that order.
 
-When numbers have different lengths, Bases puts `2 - Soon` before `10 - Someday`, and Dataview puts it after. If you use Dataview, give every number as many digits as your highest one: with ten levels, `01`, `02`, up to `10`.
+When numbers have different lengths, Bases puts `2 - Soon` before `10 - Someday`, and Dataview puts it after. If you use Dataview, give every number as many digits as your highest one: with ten options, `01`, `02`, up to `10`.
 
-If some notes in a Bases table still have `true` or `false`, the sort can come out in the wrong order until you pick a level for each. Without them, notes with an empty or missing priority came last in both ascending and descending order in Obsidian 1.15.1.
+If some notes in a Bases table still have `true` or `false`, the sort can come out in the wrong order until you pick an option for each. Without them, notes with an empty or missing priority came last in both ascending and descending order in Obsidian 1.15.1.
 
 ## Settings
 
-Under **Settings → Dropdown Properties** you can rename, recolor, add, delete and reorder the levels. There's no save button: changes save on their own, and open pills update. The levels are for this vault only.
+Under **Settings → Dropdown Properties** you can rename, recolor, add, delete and reorder the options of `priority`. There's no save button: changes save on their own, and open pills update. The options are for this vault only.
 
-<img src="docs/screenshots/settings.png" width="710" alt="The settings tab. Each of the six levels has a pill, a label field, a color swatch, and buttons to move it up, move it down or delete it. Below are Add level and Reset levels.">
+The settings tab can't add other properties yet. The settings file, `data.json` in the plugin's folder, can hold several: each has a `name`, which matches whatever its capitals, and its own `options`. Restart Obsidian after editing it by hand.
 
-- Renaming or deleting a level doesn't change your notes. They keep the old label, which gets a red outline while no level matches it.
+```json
+{
+  "properties": [
+    { "name": "priority", "options": [{ "label": "High", "color": "#ec407a" }] },
+    { "name": "status", "options": [{ "label": "open", "color": "#d81b60" }, { "label": "done", "color": "#f8bbd0" }] }
+  ]
+}
+```
+
+<img src="docs/screenshots/settings.png" width="710" alt="The settings tab. Each of the six options has a pill, a label field, a color swatch, and buttons to move it up, move it down or delete it. Below are Add option and Reset options.">
+
+- Renaming or deleting an option doesn't change your notes. They keep the old label, which gets a red outline while no option matches it.
 - Labels can't be blank or repeated. While one is, its row shows an error and nothing is saved.
-- You can't delete the last level.
+- You can't delete the last option.
 - If Obsidian can't write the settings file, a message says your changes will be lost on restart.
-- **Reset levels** brings back the six default levels after asking you to confirm.
+- **Reset options** brings back the six default options after asking you to confirm.
 
 ## Limits
 

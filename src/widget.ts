@@ -1,6 +1,6 @@
 import { Menu, Notice, type App, type EventRef } from "obsidian";
-import { describeRaw, matchPriority, textColorFor, type PriorityLevel, type PriorityMatch } from "./levels";
-import { PROPERTY_NAME } from "./settings";
+import { describeRaw, matchOption, textColorFor, type DropdownOption, type DropdownProperty, type OptionMatch } from "./options";
+import { findProperty, type DropdownPropertiesSettings } from "./settings";
 
 /**
  * How the pill gets into Obsidian (internal API, checked against 1.15.1 and 1.16.2):
@@ -8,18 +8,25 @@ import { PROPERTY_NAME } from "./settings";
  * `app.metadataTypeManager.getTypeInfo(key, value)` picks the widget that renders a property
  * value. Exactly three callers pass a value: the Properties panel row (create + re-render) and
  * the Bases table cell. We override `getTypeInfo` on this app's instance and return our widget
- * only for those value calls on the `priority` key. One-argument calls (type menus, Bases column
+ * only for those value calls on a configured key. One-argument calls (type menus, Bases column
  * icons and filters, property suggestions) stay native, and the widget is never added to
  * `registeredTypeWidgets`, so it can't appear in a type menu or be saved from one into
  * `assignedWidgets` / `.obsidian/types.json`.
  *
- * Refresh: every rendered pill registers itself in `livePills`. `refreshWidgets()` re-renders
- * each one in place with the current levels. This is needed because Bases keeps a cell's widget
- * while the widget identity and raw value are unchanged, so re-triggering a render alone would
- * not repaint open cells after a color edit. Bases also renders cells before attaching them, so
- * "not in the document" doesn't mean "gone": pills are held weakly and leave with their element.
+ * Recycled Bases cells: while scrolling, a table moves its cells onto other notes. Obsidian 1.15.1
+ * keeps the cell's pill if `getTypeInfo` returns the same widget object and the raw value is equal,
+ * without telling the pill, so a menu opened for one note would write to another. A cell always asks
+ * `getTypeInfo` when it moves, so every value call closes the open menus of that property first. The
+ * widget object must stay the same between calls: pressing the mouse on a cell also makes the table
+ * render it again, and a new object would replace the pill mid-press, before its click.
+ *
+ * Refresh: every rendered pill registers itself in `livePills`, and `refreshWidgets()` re-renders
+ * each one in place with the current options. Bases renders cells before attaching them, so "not
+ * in the document" doesn't mean "gone": pills are held weakly and leave with their element.
+ * Adding or removing a property changes which editor its rows need, so that also takes
+ * `notifyPropertyKeysChanged()`, which makes Obsidian render them again.
  */
-export const PRIORITY_TYPE = "dropdown-property";
+export const WIDGET_TYPE = "dropdown-property";
 
 interface WidgetContext {
   app: App;
@@ -67,7 +74,7 @@ interface MetadataTypeManager {
 
 interface PillHost {
   app: App;
-  settings: { levels: PriorityLevel[] };
+  settings: DropdownPropertiesSettings;
 }
 
 /** Returns what a built-in widget renders, or how it differs from the shape our widget copies. Throws if the widget does. */
@@ -79,7 +86,7 @@ function checkWidget(app: App, widget: Partial<PropertyWidget> | undefined): Rec
   if (typeof widget.validate !== "function") return "has no validate()";
   if (typeof widget.render !== "function") return "has no render()";
   // Only a rendered result shows what `render` returns. The element is never attached and the callbacks do nothing.
-  const context: WidgetContext = { app, key: PROPERTY_NAME, sourcePath: "", onChange: () => {}, blur: () => {} };
+  const context: WidgetContext = { app, key: "", sourcePath: "", onChange: () => {}, blur: () => {} };
   const rendered = widget.render(createDiv(), null, context) as unknown as Record<string, unknown> | undefined;
   return typeof rendered?.focus === "function" ? rendered : "has a render() result without focus()";
 }
@@ -133,6 +140,7 @@ function checkTypeManager(app: App): CheckedManager | string {
   const { getTypeInfo } = mtm;
   if (typeof getTypeInfo !== "function") return "getTypeInfo is not a function";
   if (typeof mtm.trigger !== "function") return "trigger is not a function";
+  // The probes use an empty key: a real one could have any type assigned in this vault.
   // Labels render through the text widget, true/false values through the checkbox.
   const text = checkWidget(app, mtm.registeredTypeWidgets?.text);
   if (typeof text === "string") return `the built-in text widget ${text}`;
@@ -141,7 +149,7 @@ function checkTypeManager(app: App): CheckedManager | string {
   const unknownMethod = unknownSharedMethod(text, checkbox);
   if (unknownMethod !== undefined) return `the built-in widgets have a new method, ${unknownMethod}()`;
   for (const value of ["probe", true]) {
-    const info: Partial<TypeInfo> | undefined = getTypeInfo.call(mtm as MetadataTypeManager, PROPERTY_NAME, value);
+    const info: Partial<TypeInfo> | undefined = getTypeInfo.call(mtm as MetadataTypeManager, "", value);
     for (const kind of ["expected", "inferred"] as const) {
       const checked = checkWidget(app, info?.[kind]);
       if (typeof checked === "string") return `getTypeInfo's ${kind} widget for a ${typeof value} ${checked}`;
@@ -156,7 +164,7 @@ function showMismatch(reason: string): void {
   console.warn(`Dropdown Properties: disabled, ${reason}`);
   new Notice(
     `Dropdown Properties can't hook into this version of Obsidian (${reason}). ` +
-      "The priority property keeps its normal editor.",
+      "Your properties keep their normal editors.",
   );
 }
 
@@ -164,38 +172,48 @@ function showMismatch(reason: string): void {
  * Renders the pill for `match` into `el` (replacing its contents). The tooltip repeats the value,
  * since a narrow Bases cell cuts it off with an ellipsis.
  */
-export function renderPill(el: HTMLElement, match: PriorityMatch, levels: readonly PriorityLevel[]): void {
+export function renderPill(
+  el: HTMLElement,
+  match: OptionMatch,
+  propertyName: string,
+  options: readonly DropdownOption[],
+): void {
   el.empty();
   el.addClass("dropdown-pill");
   el.dataset.dropdownKind = match.kind;
   el.style.removeProperty("--dropdown-bg");
   el.style.removeProperty("--dropdown-fg");
   switch (match.kind) {
-    case "level":
-      el.style.setProperty("--dropdown-bg", match.level.color);
-      el.style.setProperty("--dropdown-fg", textColorFor(match.level.color));
-      el.setText(match.level.label);
-      el.title = `Priority: ${match.level.label}. Click to change.`;
+    case "option":
+      el.style.setProperty("--dropdown-bg", match.option.color);
+      el.style.setProperty("--dropdown-fg", textColorFor(match.option.color));
+      el.setText(match.option.label);
+      el.title = `${propertyName}: ${match.option.label}. Click to change.`;
       break;
     case "unknown": {
       const text = describeRaw(match.raw);
       el.setText(text);
-      el.title = `"${text}" doesn't match any of the ${levels.length} priority levels. Click to pick one.`;
+      el.title = `"${text}" doesn't match any of the ${options.length} options for ${propertyName}. Click to pick one.`;
       break;
     }
     case "empty":
-      el.setText("Pick priority");
-      el.title = "No priority set. Click to pick a level.";
+      el.setText(`Pick ${propertyName}`);
+      el.title = `No ${propertyName} set. Click to pick an option.`;
       break;
   }
 }
 
-class PriorityPill implements RenderedWidget {
-  readonly type = PRIORITY_TYPE;
+class DropdownPill implements RenderedWidget {
+  readonly type = WIDGET_TYPE;
   readonly pillEl: HTMLElement;
   private menu: Menu | null = null;
   /** Bumped whenever an open menu stops being valid; a pick only counts with the token it opened with. */
   private menuToken = 0;
+  /** Scrolling moves the pill from under its menu, and can move a Bases cell onto another note. */
+  private readonly closeOnScroll = (evt: Event): void => {
+    // A long menu scrolls too; only a scroll of something around the pill counts, or any once the pill is gone.
+    if (!this.connected || (evt.target as Node).contains(this.pillEl)) this.closeMenu();
+  };
 
   constructor(
     readonly containerEl: HTMLElement,
@@ -231,8 +249,21 @@ class PriorityPill implements RenderedWidget {
     return this.pillEl.isConnected;
   }
 
+  /** Whether this pill edits the property with this lowercase name. */
+  edits(lowerKey: string): boolean {
+    return this.context.key.toLowerCase() === lowerKey;
+  }
+
+  /** The property this pill edits, or undefined once it's no longer configured. */
+  private get property(): DropdownProperty | undefined {
+    return findProperty(this.host.settings.properties, this.context.key);
+  }
+
   refresh(): void {
-    renderPill(this.pillEl, matchPriority(this.value, this.host.settings.levels), this.host.settings.levels);
+    const { property } = this;
+    // Obsidian replaces the pill with its own editor once it hears that the property is gone.
+    if (!property) return this.closeMenu();
+    renderPill(this.pillEl, matchOption(this.value, property.options), property.name, property.options);
   }
 
   focus(): void {
@@ -250,6 +281,7 @@ class PriorityPill implements RenderedWidget {
   }
 
   closeMenu(): void {
+    openedPills.delete(this);
     this.menuToken++;
     const menu = this.menu;
     this.menu = null;
@@ -258,51 +290,74 @@ class PriorityPill implements RenderedWidget {
 
   private openMenu(): void {
     this.closeMenu();
+    const { property } = this;
+    if (!property) return;
+    openedPills.add(this);
     const token = this.menuToken;
-    const { levels } = this.host.settings;
-    const current = matchPriority(this.value, levels);
+    const { name, options } = property;
+    const current = matchOption(this.value, options);
     // Native menus would drop the colored pill titles to plain text.
     const menu = new Menu().setUseNativeMenu(false);
     this.menu = menu;
+    const { doc } = this.pillEl;
     menu.onHide(() => {
+      doc.removeEventListener("scroll", this.closeOnScroll, { capture: true });
       if (this.menu === menu) this.menu = null;
     });
-    levels.forEach((level, index) => {
-      const label = level.label;
+    // The Properties panel's onChange writes to whichever file the leaf shows now, so a menu left
+    // open across a file switch, a new value or a settings change must not write.
+    const write = (value: string | null, allowed: (property: DropdownProperty) => boolean): void => {
+      if (token !== this.menuToken || !this.installed() || !this.connected) return;
+      const { property } = this;
+      if (!property || !allowed(property)) return;
+      this.setValue(value);
+      this.context.onChange(value);
+    };
+    options.forEach((option, index) => {
+      const { label } = option;
       menu.addItem((item) => {
         const title = createFragment((frag) => {
-          renderPill(frag.createSpan(), { kind: "level", index, level }, levels);
+          renderPill(frag.createSpan(), { kind: "option", index, option }, name, options);
         });
         item
           .setTitle(title)
-          .setChecked(current.kind === "level" && current.index === index)
-          .onClick(() => {
-            // The Properties panel's onChange writes to whichever file the leaf shows now, so a
-            // menu left open across a file switch, a new value or a levels change must not write.
-            if (token !== this.menuToken || !this.installed() || !this.connected) return;
-            if (!this.host.settings.levels.some((l) => l.label === label)) return;
-            this.setValue(label);
-            this.context.onChange(label);
-          });
+          .setChecked(current.kind === "option" && current.index === index)
+          .onClick(() => write(label, (now) => now.options.some((o) => o.label === label)));
       });
     });
+    if (current.kind !== "empty") {
+      menu.addSeparator();
+      // Plain text, so it can't be mistaken for an option labelled "Clear".
+      menu.addItem((item) => {
+        item
+          .setIcon("lucide-x")
+          .setTitle("Clear")
+          .onClick(() => write(null, () => true));
+      });
+    }
     const rect = this.pillEl.getBoundingClientRect();
-    menu.showAtPosition({ x: rect.left, y: rect.bottom }, this.pillEl.doc);
+    menu.showAtPosition({ x: rect.left, y: rect.bottom }, doc);
+    doc.addEventListener("scroll", this.closeOnScroll, { capture: true, passive: true });
   }
 }
 
 /** A pill lives as long as its element, whose listeners hold it. */
-const livePills = new Set<WeakRef<PriorityPill>>();
-const collected = new FinalizationRegistry<WeakRef<PriorityPill>>((ref) => livePills.delete(ref));
+const livePills = new Set<WeakRef<DropdownPill>>();
+const collected = new FinalizationRegistry<WeakRef<DropdownPill>>((ref) => livePills.delete(ref));
 
-function track(pill: PriorityPill): void {
+/** Pills whose last menu could still write: from opening it until `closeMenu()`, even if it was dismissed before that. */
+const openedPills = new Set<DropdownPill>();
+
+function track(pill: DropdownPill): void {
+  // Obsidian doesn't tell a pill it replaces, whose open menu would stay up and do nothing.
+  for (const opened of openedPills) if (!opened.connected) opened.closeMenu();
   const ref = new WeakRef(pill);
   livePills.add(ref);
   collected.register(pill, ref);
 }
 
 function closeAllMenus(): void {
-  for (const ref of livePills) ref.deref()?.closeMenu();
+  for (const pill of openedPills) pill.closeMenu();
 }
 
 function forgetAll(): void {
@@ -310,7 +365,7 @@ function forgetAll(): void {
   livePills.clear();
 }
 
-/** Closes open pill menus and re-renders every open pill with the current levels; see the module comment. */
+/** Closes open pill menus and re-renders every open pill with the current options; see the module comment. */
 export function refreshWidgets(): void {
   for (const ref of livePills) {
     const pill = ref.deref();
@@ -319,11 +374,29 @@ export function refreshWidgets(): void {
   }
 }
 
+/** Obsidian compares this event's key with the lowercase key of each open row, so any other case is ignored. */
+function triggerChanged(mtm: MetadataTypeManager, key: string): void {
+  mtm.trigger("changed", key.toLowerCase());
+}
+
+/** Makes Obsidian render the open rows and Bases cells of these properties again, in whichever editor they now need. */
+export function notifyPropertyKeysChanged(app: App, keys: Iterable<string>): void {
+  const mtm = (app as App & { metadataTypeManager?: MetadataTypeManager }).metadataTypeManager;
+  if (typeof mtm?.trigger !== "function") return;
+  for (const key of keys) {
+    try {
+      triggerChanged(mtm, key);
+    } catch {
+      // A listener failed: rows it covers keep their old editor until Obsidian redraws them.
+    }
+  }
+}
+
 /**
- * Makes `priority` values render as pills in this app. Returns the uninstaller. If the internal
+ * Makes the values of configured properties render as pills in this app. Returns the uninstaller. If the internal
  * API doesn't match, leaves native Properties alone, shows one Notice and returns a no-op.
  */
-export function installPriorityWidget(host: PillHost): () => void {
+export function installDropdownWidget(host: PillHost): () => void {
   const found = findTypeManager(host.app);
   if (typeof found === "string") {
     showMismatch(found);
@@ -332,24 +405,39 @@ export function installPriorityWidget(host: PillHost): () => void {
   const { mtm, getTypeInfo: previous } = found;
   let active = true;
 
-  const widget: PropertyWidget = {
-    type: PRIORITY_TYPE,
-    name: () => "Priority",
-    icon: "lucide-flag",
-    validate: () => true,
-    render: (el, value, context) => {
-      const pill = new PriorityPill(el, value, host, context, () => active);
-      track(pill);
-      return pill;
-    },
+  /** One widget per lowercase property name, kept through settings changes; see the module comment. */
+  const widgets = new Map<string, PropertyWidget>();
+  const widgetFor = (lowerKey: string): PropertyWidget => {
+    let widget = widgets.get(lowerKey);
+    if (!widget) {
+      widget = {
+        type: WIDGET_TYPE,
+        name: () => findProperty(host.settings.properties, lowerKey)?.name ?? lowerKey,
+        icon: "lucide-flag",
+        validate: () => true,
+        render: (el, value, context) => {
+          const pill = new DropdownPill(el, value, host, context, () => active);
+          track(pill);
+          return pill;
+        },
+      };
+      widgets.set(lowerKey, widget);
+    }
+    return widget;
   };
 
   let ownBefore: PropertyDescriptor | undefined;
   let fileOpenRef: EventRef | undefined;
   const override = function (this: MetadataTypeManager, ...args: [string, unknown?]): TypeInfo {
     const key: unknown = args[0];
-    if (active && args.length >= 2 && typeof key === "string" && key.toLowerCase() === PROPERTY_NAME) {
-      return { expected: widget, inferred: widget };
+    if (active && args.length >= 2 && typeof key === "string") {
+      if (findProperty(host.settings.properties, key)) {
+        const lowerKey = key.toLowerCase();
+        // The caller may be a Bases cell moving to another note; see the module comment.
+        for (const pill of openedPills) if (pill.edits(lowerKey)) pill.closeMenu();
+        const widget = widgetFor(lowerKey);
+        return { expected: widget, inferred: widget };
+      }
     }
     return previous.apply(this, args);
   };
@@ -367,11 +455,7 @@ export function installPriorityWidget(host: PillHost): () => void {
     }
     if (fileOpenRef) host.app.workspace.offref(fileOpenRef);
     forgetAll();
-    try {
-      mtm.trigger("changed", PROPERTY_NAME);
-    } catch {
-      // A listener failed: open rows keep their inactive pills until Obsidian redraws them.
-    }
+    notifyPropertyKeysChanged(host.app, host.settings.properties.map(({ name }) => name));
   };
   try {
     // Descriptors, not reads and assignments: a getter can throw and a setter can ignore the value.
@@ -381,7 +465,7 @@ export function installPriorityWidget(host: PillHost): () => void {
     // Keeps an existing property's flags: a non-configurable one can still take a new value, but not new flags.
     const { configurable = true, enumerable = true, writable = true } = ownBefore ?? {};
     Object.defineProperty(mtm, "getTypeInfo", { value: override, writable, configurable, enumerable });
-    mtm.trigger("changed", PROPERTY_NAME);
+    for (const { name } of host.settings.properties) triggerChanged(mtm, name);
   } catch (err) {
     try {
       uninstall();

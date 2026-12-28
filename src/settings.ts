@@ -1,22 +1,30 @@
-import { DEFAULT_LEVELS, isPriorityLevel, type PriorityLevel } from "./levels";
+import { DEFAULT_PRIORITY_OPTIONS, isDropdownProperty, validateProperties, type DropdownProperty } from "./options";
 
-/** The frontmatter key the plugin takes over (matched case-insensitively, like Obsidian does). */
-export const PROPERTY_NAME = "priority";
-
-export interface PriorityPropertySettings {
-  levels: PriorityLevel[];
+export interface DropdownPropertiesSettings {
+  properties: DropdownProperty[];
 }
 
-export const DEFAULT_SETTINGS: PriorityPropertySettings = {
-  levels: DEFAULT_LEVELS.map((level) => ({ ...level })),
+export const DEFAULT_SETTINGS: DropdownPropertiesSettings = {
+  properties: [{ name: "priority", options: DEFAULT_PRIORITY_OPTIONS.map((option) => ({ ...option })) }],
 };
 
-/** Settings from saved `data.json`, falling back to the default levels unless every saved level is valid. */
-export function settingsFromData(data: unknown): PriorityPropertySettings {
-  const levels = (data as { levels?: unknown } | null)?.levels;
-  if (Array.isArray(levels) && levels.length > 0 && levels.every(isPriorityLevel)) {
-    return { levels: levels.map(({ label, color }) => ({ label, color })) };
+/** Settings from saved `data.json`, falling back to the defaults unless every saved property is valid. No properties is valid. */
+export function settingsFromData(data: unknown): DropdownPropertiesSettings {
+  const properties = (data as { properties?: unknown } | null)?.properties;
+  if (Array.isArray(properties) && properties.every(isDropdownProperty) && validateProperties(properties) === null) {
+    return {
+      properties: properties.map(({ name, options }) => ({
+        name,
+        options: options.map(({ label, color }) => ({ label, color })),
+      })),
+    };
   }
-  if (levels !== undefined) console.warn("Dropdown Properties: saved levels are invalid, using the defaults");
+  if (properties !== undefined) console.warn("Dropdown Properties: saved properties are invalid, using the defaults");
   return structuredClone(DEFAULT_SETTINGS);
+}
+
+/** The property configured for a frontmatter key, matched case-insensitively. */
+export function findProperty(properties: readonly DropdownProperty[], key: string): DropdownProperty | undefined {
+  const lowerKey = key.toLowerCase();
+  return properties.find((property) => property.name.toLowerCase() === lowerKey);
 }

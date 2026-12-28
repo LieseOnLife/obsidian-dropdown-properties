@@ -1,22 +1,27 @@
 import { Notice, Plugin } from "obsidian";
-import { DEFAULT_SETTINGS, settingsFromData, type PriorityPropertySettings } from "./settings";
-import { PriorityPropertySettingTab } from "./settings-tab";
-import { installPriorityWidget, refreshWidgets } from "./widget";
+import { DEFAULT_SETTINGS, settingsFromData, type DropdownPropertiesSettings } from "./settings";
+import { DropdownPropertiesSettingTab } from "./settings-tab";
+import { installDropdownWidget, notifyPropertyKeysChanged, refreshWidgets } from "./widget";
 
-export default class PriorityPropertyPlugin extends Plugin {
-  override settings: PriorityPropertySettings = structuredClone(DEFAULT_SETTINGS);
+const keysOf = ({ properties }: DropdownPropertiesSettings): Set<string> =>
+  new Set(properties.map(({ name }) => name.toLowerCase()));
+
+export default class DropdownPropertiesPlugin extends Plugin {
+  override settings: DropdownPropertiesSettings = structuredClone(DEFAULT_SETTINGS);
   private saveWarning: Notice | null = null;
+  /** Counts saves, so only the latest one reports whether it worked. */
+  private saveSequence = 0;
   private turnedOff = false;
 
   override async onload(): Promise<void> {
     await this.loadSettings();
-    this.register(installPriorityWidget(this));
+    this.register(installDropdownWidget(this));
     this.register(() => {
       this.turnedOff = true;
       this.saveWarning?.hide();
       this.saveWarning = null;
     });
-    this.addSettingTab(new PriorityPropertySettingTab(this.app, this));
+    this.addSettingTab(new DropdownPropertiesSettingTab(this.app, this));
   }
 
   async loadSettings(): Promise<void> {
@@ -24,17 +29,23 @@ export default class PriorityPropertyPlugin extends Plugin {
   }
 
   /**
-   * Persists the settings, then repaints every open pill (Properties panels and Bases cells).
+   * Switches to `next`, then saves it. Everything before the first `await` runs at once: open menus
+   * close and every row gets the right editor before the save, so no pick for an option or property
+   * that's gone can reach a note, however slow the disk is.
    * Obsidian swallows write errors, so only reading the file back shows whether the save worked.
    */
-  async saveSettings(): Promise<void> {
-    const { levels } = this.settings;
-    await this.saveData(this.settings);
+  async applySettings(next: DropdownPropertiesSettings): Promise<void> {
+    const before = keysOf(this.settings);
+    const after = keysOf(next);
+    this.settings = structuredClone(next);
+    const save = ++this.saveSequence;
     refreshWidgets();
+    notifyPropertyKeysChanged(this.app, [...before, ...after].filter((key) => before.has(key) !== after.has(key)));
+
+    await this.saveData(this.settings);
     const saved: unknown = await this.loadData();
-    // Levels edited meanwhile have their own save, which does its own check.
-    // Once the plugin is off, nothing would ever clear the message.
-    if (this.turnedOff || levels !== this.settings.levels) return;
+    // A later save does its own check. Once the plugin is off, nothing would ever clear the message.
+    if (this.turnedOff || save !== this.saveSequence) return;
     this.saveWarning?.hide();
     this.saveWarning = null;
     if (JSON.stringify(saved) === JSON.stringify(this.settings)) return;
@@ -45,8 +56,8 @@ export default class PriorityPropertyPlugin extends Plugin {
     // Obsidian shows a Notice in the active window, usually Settings, and it goes when that window closes.
     const shownIn = activeWindow;
     const warning = new Notice(
-      "Dropdown Properties couldn't save your levels. They work until Obsidian restarts, then they're lost. " +
-        `Check that ${this.manifest.dir}/data.json can be read and written and the disk isn't full, then edit a level to save again.`,
+      "Dropdown Properties couldn't save your settings. They work until Obsidian restarts, then they're lost. " +
+        `Check that ${this.manifest.dir}/data.json can be read and written and the disk isn't full, then change a setting to save again.`,
       0,
     );
     this.saveWarning = warning;
