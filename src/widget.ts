@@ -211,8 +211,8 @@ class DropdownPill implements RenderedWidget {
   private menuToken = 0;
   /** Scrolling moves the pill from under its menu, and can move a Bases cell onto another note. */
   private readonly closeOnScroll = (evt: Event): void => {
-    // A long menu scrolls too; only a scroll of something around the pill counts.
-    if ((evt.target as Node).contains(this.pillEl)) this.closeMenu();
+    // A long menu scrolls too; only a scroll of something around the pill counts, or any once the pill is gone.
+    if (!this.connected || (evt.target as Node).contains(this.pillEl)) this.closeMenu();
   };
 
   constructor(

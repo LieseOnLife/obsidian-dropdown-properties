@@ -90,6 +90,7 @@ vi.mock("obsidian", () => ({
 beforeEach(() => {
   notices.length = 0;
   menus.length = 0;
+  fakeDocument.scrollListeners.clear();
   vi.stubGlobal("createDiv", () => ({}));
   vi.stubGlobal("createFragment", (build: (frag: FakeElement) => void) => {
     const frag = new FakeElement();
@@ -99,8 +100,21 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
-/** The document of every fake element, itself something that can scroll. */
-const fakeDocument = Object.assign(new EventTarget(), { contains: () => true });
+/** The document of every fake element. Scrolls don't bubble, so only its capture listeners hear one inside it. */
+class FakeDocument {
+  readonly scrollListeners = new Set<(evt: object) => void>();
+  addEventListener(type: string, listener: (evt: object) => void, options?: { capture?: boolean }): void {
+    if (type === "scroll" && options?.capture) this.scrollListeners.add(listener);
+  }
+  removeEventListener(type: string, listener: (evt: object) => void, options?: { capture?: boolean }): void {
+    if (type === "scroll" && options?.capture) this.scrollListeners.delete(listener);
+  }
+  /** Scrolls something in the document that does or doesn't hold the pill. */
+  scroll(holdsPill: boolean): void {
+    for (const listener of this.scrollListeners) listener({ target: { contains: () => holdsPill } });
+  }
+}
+const fakeDocument = new FakeDocument();
 
 /** The parts of an Obsidian element that a pill uses. */
 class FakeElement extends EventTarget {
@@ -336,13 +350,14 @@ describe("an open dropdown", () => {
   it.each<[string, (rendered: Rendered) => void]>([
     ["Obsidian finishes the edit", ({ pill }) => pill.finishPopoverEdit()],
     ["the value changes", ({ pill }) => pill.setValue("1 - Highest")],
-    ["the note scrolls", () => fakeDocument.dispatchEvent(new Event("scroll"))],
+    ["the note scrolls", () => fakeDocument.scroll(true)],
     ["the plugin is turned off", ({ uninstall }) => uninstall()],
   ])("closes when %s, and its items then write nothing", (_name, happen) => {
     const rendered = renderValue("2 - High");
     const menu = rendered.open();
     happen(rendered);
     expect(menu.open).toBe(false);
+    expect(fakeDocument.scrollListeners.size).toBe(0);
     menu.pick("[0 - top]");
     menu.pick("Clear");
     expect(rendered.onChange).not.toHaveBeenCalled();
@@ -359,9 +374,7 @@ describe("an open dropdown", () => {
   it("stays open when something that doesn't hold the pill scrolls", () => {
     const { open } = renderValue("2 - High");
     const menu = open();
-    const scrolled = new Event("scroll");
-    Object.defineProperty(scrolled, "target", { value: { contains: () => false } });
-    fakeDocument.dispatchEvent(scrolled);
+    fakeDocument.scroll(false);
     expect(menu.open).toBe(true);
   });
 });
@@ -441,13 +454,15 @@ describe("a pill that was replaced", () => {
     expect(after.onChange).not.toHaveBeenCalled();
   });
 
-  it("writes nothing from a dropdown whose pill left the page", () => {
+  it("writes nothing from a dropdown whose pill left the page, and closes it on the next scroll", () => {
     const { pillEl, onChange, open } = renderValue("2 - High");
     const menu = open();
     pillEl.isConnected = false;
     menu.pick("[0 - top]");
     menu.pick("Clear");
     expect(onChange).not.toHaveBeenCalled();
+    fakeDocument.scroll(false);
+    expect(menu.open).toBe(false);
   });
 });
 
