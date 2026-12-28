@@ -1,14 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { App } from "obsidian";
-import { DEFAULT_LEVELS } from "../src/levels";
-import { installPriorityWidget, PRIORITY_TYPE } from "../src/widget";
+import DropdownPropertiesPlugin from "../src/main";
+import { DEFAULT_PRIORITY_OPTIONS, type DropdownProperty } from "../src/options";
+import type { DropdownPropertiesSettings } from "../src/settings";
+import { installDropdownWidget, WIDGET_TYPE } from "../src/widget";
 
 const { notices, menus, FakeMenu } = vi.hoisted(() => {
   const menus: FakeMenu[] = [];
-  /** A dropdown that records whether it's open, and what clicking each item does. */
+  /** `title` is an element for a colored pill, a string for a plain item. */
+  interface FakeItem {
+    title?: string | { children: { text: string; dataset: Record<string, string> }[] };
+    icon?: string;
+    checked?: boolean;
+    click(): void;
+  }
+  /** A dropdown that records whether it's open and what's in it. */
   class FakeMenu {
     open = false;
-    readonly clicks: (() => void)[] = [];
+    readonly items: (FakeItem | "separator")[] = [];
     private hidden = () => {};
     setUseNativeMenu(): this {
       return this;
@@ -16,16 +25,24 @@ const { notices, menus, FakeMenu } = vi.hoisted(() => {
     onHide(callback: () => void): void {
       this.hidden = callback;
     }
+    addSeparator(): this {
+      this.items.push("separator");
+      return this;
+    }
     addItem(build: (item: object) => void): this {
+      const made: FakeItem = { click: () => {} };
+      const set = (change: Partial<FakeItem>) => {
+        Object.assign(made, change);
+        return item;
+      };
       const item = {
-        setTitle: () => item,
-        setChecked: () => item,
-        onClick: (click: () => void) => {
-          this.clicks.push(click);
-          return item;
-        },
+        setTitle: (title: FakeItem["title"]) => set({ title }),
+        setIcon: (icon: string) => set({ icon }),
+        setChecked: (checked: boolean) => set({ checked }),
+        onClick: (click: () => void) => set({ click }),
       };
       build(item);
+      this.items.push(made);
       return this;
     }
     showAtPosition(): this {
@@ -38,6 +55,19 @@ const { notices, menus, FakeMenu } = vi.hoisted(() => {
       this.hidden();
       return this;
     }
+    /** What a reader sees: `[label]` for a pill, plain text for a plain item, `---` for a separator. */
+    get shown(): string[] {
+      return this.items.map((item) => {
+        if (item === "separator") return "---";
+        return typeof item.title === "string" ? item.title : `[${item.title?.children[0]?.text}]`;
+      });
+    }
+    /** Clicks the item that `shown` lists as `text`. Works on a closed menu too, like a click already on its way. */
+    pick(text: string): void {
+      const item = this.items[this.shown.indexOf(text)];
+      if (!item || item === "separator") throw new Error(`no menu item ${text}`);
+      item.click();
+    }
   }
   return { notices: [] as string[], menus, FakeMenu };
 });
@@ -47,33 +77,62 @@ vi.mock("obsidian", () => ({
     constructor(message: string) {
       notices.push(message);
     }
+    hide(): void {}
+  },
+  Plugin: class {
+    constructor(readonly app: App) {}
   },
   PluginSettingTab: class {},
-  Setting: class {},
+  ConfirmationModal: class {},
+  ButtonComponent: class {},
 }));
 
 beforeEach(() => {
   notices.length = 0;
   menus.length = 0;
   vi.stubGlobal("createDiv", () => ({}));
-  vi.stubGlobal("createFragment", (build: (frag: FakeElement) => void) => build(new FakeElement()));
+  vi.stubGlobal("createFragment", (build: (frag: FakeElement) => void) => {
+    const frag = new FakeElement();
+    build(frag);
+    return frag;
+  });
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
-/** The parts of an Obsidian element that a pill uses. It counts as attached to the document. */
+/** The document of every fake element, itself something that can scroll. */
+const fakeDocument = Object.assign(new EventTarget(), { contains: () => true });
+
+/** The parts of an Obsidian element that a pill uses. */
 class FakeElement extends EventTarget {
-  readonly isConnected = true;
+  isConnected = true;
+  readonly doc = fakeDocument;
   readonly dataset: Record<string, string> = {};
+  readonly classes = new Set<string>();
+  readonly styles: Record<string, string> = {};
   text = "";
-  readonly style = { setProperty: () => {}, removeProperty: () => {} };
-  readonly children: FakeElement[] = [];
+  title = "";
+  readonly style = {
+    setProperty: (name: string, value: string) => {
+      this.styles[name] = value;
+    },
+    removeProperty: (name: string) => {
+      delete this.styles[name];
+    },
+  };
+  children: FakeElement[] = [];
   createSpan(): FakeElement {
     const child = new FakeElement();
     this.children.push(child);
     return child;
   }
-  empty(): void {}
-  addClass(): void {}
+  empty(): void {
+    this.text = "";
+    for (const child of this.children) child.isConnected = false;
+    this.children = [];
+  }
+  addClass(name: string): void {
+    this.classes.add(name);
+  }
   setText(text: string): void {
     this.text = text;
   }
@@ -106,77 +165,302 @@ function results(): ResultClasses {
   return { Base, Text, Checkbox };
 }
 
+const priority: DropdownProperty = { name: "priority", options: [...DEFAULT_PRIORITY_OPTIONS] };
+const status: DropdownProperty = {
+  name: "Status",
+  options: [
+    { label: "open", color: "#d81b60" },
+    { label: "Clear", color: "#f8bbd0" },
+  ],
+};
+
 function appWith({ Text, Checkbox }: Omit<ResultClasses, "Base">) {
   const widget = (type: string, render: () => object) => ({ type, name: () => type, icon: "", validate: () => true, render });
   const text = widget("text", () => new Text());
   const checkbox = widget("checkbox", () => new Checkbox());
+  const trigger = vi.fn<(event: string, key: string) => void>();
   const manager = {
     registeredTypeWidgets: { text, checkbox },
     getTypeInfo(_key: string, value?: unknown) {
       const native = typeof value === "boolean" ? checkbox : text;
       return { expected: native, inferred: native };
     },
-    trigger: () => {},
+    trigger,
   };
   const app = { metadataTypeManager: manager, workspace: { on: () => ({}), offref: () => {} } } as unknown as App;
-  const widgetFor = (value: unknown) => manager.getTypeInfo("priority", value).inferred;
-  return { app, widgetFor, typeOf: (value: unknown) => widgetFor(value).type };
+  const widgetFor = (value: unknown, key = "priority") => manager.getTypeInfo(key, value).inferred;
+  return {
+    app,
+    manager,
+    widgetFor,
+    typeOf: (value: unknown, key?: string) => widgetFor(value, key).type,
+    /** The keys that Obsidian was told to render again since the last call. */
+    changedKeys: () => trigger.mock.calls.splice(0).map(([event, key]) => `${event} ${key}`),
+  };
 }
 
-const install = (app: App) => installPriorityWidget({ app, settings: { levels: [...DEFAULT_LEVELS] } });
+type FakeApp = ReturnType<typeof appWith>;
+
+const install = (app: App, ...properties: DropdownProperty[]) =>
+  installDropdownWidget({ app, settings: { properties: properties.length ? properties : [priority] } });
 const addMethod = (target: new () => object, name: string): void => {
   Object.defineProperty(target.prototype, name, { value: () => {}, configurable: true });
 };
 
-/** Installs the plugin and renders `value` as Obsidian would. `open` clicks the pill and returns its dropdown. */
-function renderValue(value: unknown) {
-  const { app, widgetFor } = appWith(results());
-  install(app);
-  const render = widgetFor(value).render as unknown as (
+/** Renders `value` into `el` as Obsidian would. `open` clicks the pill and returns its dropdown. */
+function renderInto(el: FakeElement, { widgetFor }: FakeApp, value: unknown, key = "priority") {
+  const render = widgetFor(value, key).render as unknown as (
     el: FakeElement,
     value: unknown,
     context: object,
-  ) => { finishPopoverEdit(): void };
-  const el = new FakeElement();
+  ) => { finishPopoverEdit(): void; setValue(value: unknown): void };
   const onChange = vi.fn();
-  const pill = render(el, value, { onChange });
-  const pillEl = el.children[0];
+  const pill = render(el, value, { key, onChange });
+  const pillEl = el.children.at(-1);
+  if (!pillEl) throw new Error("no pill");
   const open = () => {
-    pillEl?.dispatchEvent(new Event("click"));
-    return menus.at(-1);
+    pillEl.dispatchEvent(new Event("click"));
+    const menu = menus.at(-1);
+    if (!menu?.open) throw new Error("no menu");
+    return menu;
   };
   return { pill, pillEl, onChange, open };
 }
 
-describe("a true or false value", () => {
-  it.each([true, false])("shows %s as unmatched, and changes only when a level is picked", (value) => {
-    const { pillEl, onChange, open } = renderValue(value);
-    expect(pillEl?.dataset.dropdownKind).toBe("unknown");
-    expect(pillEl?.text).toBe(String(value));
+/** Installs the plugin and renders one value. */
+function renderValue(value: unknown, property = priority) {
+  const app = appWith(results());
+  const uninstall = install(app.app, property);
+  return { uninstall, ...renderInto(new FakeElement(), app, value, property.name.toLowerCase()) };
+}
 
-    const menu = open();
-    expect(menu?.open).toBe(true);
-    expect(onChange).not.toHaveBeenCalled();
+describe("a pill", () => {
+  it("shows an option in its color, with readable text", () => {
+    const { pillEl } = renderValue("2 - High");
+    expect(pillEl.classes).toContain("dropdown-pill");
+    expect(pillEl.dataset.dropdownKind).toBe("option");
+    expect(pillEl.styles).toEqual({ "--dropdown-bg": "#ec407a", "--dropdown-fg": "#000000" });
+    expect(pillEl.text).toBe("2 - High");
+    expect(pillEl.title).toBe("priority: 2 - High. Click to change.");
+  });
 
-    menu?.clicks[2]?.();
-    expect(onChange).toHaveBeenCalledExactlyOnceWith("2 - High");
-    expect(pillEl?.dataset.dropdownKind).toBe("level");
+  it("drops the option's color for a value that has none", () => {
+    const { pill, pillEl } = renderValue("2 - High");
+    pill.setValue("urgent");
+    expect(pillEl.dataset.dropdownKind).toBe("unknown");
+    expect(pillEl.styles).toEqual({});
+    expect(pillEl.title).toBe('"urgent" doesn\'t match any of the 6 options for priority. Click to pick one.');
+    pill.setValue(null);
+    expect(pillEl.dataset.dropdownKind).toBe("empty");
+    expect(pillEl.styles).toEqual({});
+    expect(pillEl.text).toBe("Pick priority");
+    expect(pillEl.title).toBe("No priority set. Click to pick an option.");
   });
 });
 
-describe("finishPopoverEdit", () => {
-  it("closes an open dropdown, whose items then write nothing", () => {
-    const { pill, onChange, open } = renderValue("2 - High");
+describe("a true or false value", () => {
+  it.each([true, false])("shows %s as unmatched, and changes only when an option is picked", (value) => {
+    const { pillEl, onChange, open } = renderValue(value);
+    expect(pillEl.dataset.dropdownKind).toBe("unknown");
+    expect(pillEl.text).toBe(String(value));
 
-    const closed = open();
-    expect(closed?.open).toBe(true);
-    pill.finishPopoverEdit();
-    expect(closed?.open).toBe(false);
-    closed?.clicks[0]?.();
+    const menu = open();
     expect(onChange).not.toHaveBeenCalled();
 
-    open()?.clicks[0]?.();
+    menu.pick("[2 - High]");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("2 - High");
+    expect(pillEl.dataset.dropdownKind).toBe("option");
+  });
+});
+
+describe("configured properties", () => {
+  it("get pills whatever the case of the key; other keys and calls without a value stay native", () => {
+    const { app, manager, typeOf } = appWith(results());
+    install(app, priority, status);
+    expect(["priority", "Priority", "status", "STATUS"].map((key) => typeOf("x", key))).toEqual(Array(4).fill(WIDGET_TYPE));
+    expect(typeOf("x", "owner")).toBe("text");
+    expect(typeOf("x", "")).toBe("text");
+    expect(manager.getTypeInfo("priority").inferred.type).toBe("text");
+  });
+
+  it("offer their own options, under their own name", () => {
+    const app = appWith(results());
+    install(app.app, priority, status);
+    const { pillEl, open } = renderInto(new FakeElement(), app, null, "status");
+    expect(pillEl.text).toBe("Pick Status");
+    expect(open().shown).toEqual(["[open]", "[Clear]"]);
+  });
+
+  it("can be none at all", () => {
+    const { app, typeOf } = appWith(results());
+    const uninstall = installDropdownWidget({ app, settings: { properties: [] } });
+    expect(typeOf("2 - High")).toBe("text");
+    expect(notices).toEqual([]);
+    uninstall();
+  });
+});
+
+describe("Clear", () => {
+  it.each([["an option", "2 - High"], ["unmatched text", "urgent"], ["false", false], ["0", 0], ["a list", ["2 - High"]], ["an empty list", []]])(
+    "empties %s",
+    (_name, value) => {
+      const { pillEl, onChange, open } = renderValue(value);
+      const menu = open();
+      expect(menu.shown.slice(-2)).toEqual(["---", "Clear"]);
+      expect(menu.items.at(-1)).toMatchObject({ icon: "lucide-x" });
+      menu.pick("Clear");
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(null);
+      expect(pillEl.dataset.dropdownKind).toBe("empty");
+      expect(open().shown).not.toContain("Clear");
+    },
+  );
+
+  it.each([undefined, null, ""])("isn't offered on %j", (value) => {
+    expect(renderValue(value).open().shown).toEqual(DEFAULT_PRIORITY_OPTIONS.map(({ label }) => `[${label}]`));
+  });
+
+  it("stays apart from an option with the same label", () => {
+    const { onChange, open } = renderValue("Clear", status);
+    const menu = open();
+    expect(menu.shown).toEqual(["[open]", "[Clear]", "---", "Clear"]);
+    expect(menu.items.map((item) => item !== "separator" && item.checked)).toEqual([false, true, false, undefined]);
+    menu.pick("[Clear]");
+    expect(onChange).toHaveBeenLastCalledWith("Clear");
+    open().pick("Clear");
+    expect(onChange).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe("an open dropdown", () => {
+  type Rendered = ReturnType<typeof renderValue>;
+  it.each<[string, (rendered: Rendered) => void]>([
+    ["Obsidian finishes the edit", ({ pill }) => pill.finishPopoverEdit()],
+    ["the value changes", ({ pill }) => pill.setValue("1 - Highest")],
+    ["the note scrolls", () => fakeDocument.dispatchEvent(new Event("scroll"))],
+    ["the plugin is turned off", ({ uninstall }) => uninstall()],
+  ])("closes when %s, and its items then write nothing", (_name, happen) => {
+    const rendered = renderValue("2 - High");
+    const menu = rendered.open();
+    happen(rendered);
+    expect(menu.open).toBe(false);
+    menu.pick("[0 - top]");
+    menu.pick("Clear");
+    expect(rendered.onChange).not.toHaveBeenCalled();
+  });
+
+  it("can be opened again after it closed", () => {
+    const { pill, onChange, open } = renderValue("2 - High");
+    open();
+    pill.finishPopoverEdit();
+    open().pick("[0 - top]");
     expect(onChange).toHaveBeenCalledExactlyOnceWith("0 - top");
+  });
+
+  it("stays open when something that doesn't hold the pill scrolls", () => {
+    const { open } = renderValue("2 - High");
+    const menu = open();
+    const scrolled = new Event("scroll");
+    Object.defineProperty(scrolled, "target", { value: { contains: () => false } });
+    fakeDocument.dispatchEvent(scrolled);
+    expect(menu.open).toBe(true);
+  });
+});
+
+describe("a recycled Bases cell", () => {
+  it("gets a new widget from every call, so Obsidian 1.15.1 never keeps the old pill", () => {
+    const { app, manager } = appWith(results());
+    install(app);
+    const first = manager.getTypeInfo("priority", "2 - High");
+    const second = manager.getTypeInfo("priority", "2 - High");
+    expect(first.inferred).toBe(first.expected);
+    expect(second.inferred).not.toBe(first.inferred);
+  });
+
+  it("closes the old note's dropdown, which then writes to neither note", () => {
+    const app = appWith(results());
+    install(app.app);
+    const cell = new FakeElement();
+    const noteA = renderInto(cell, app, "2 - High");
+    const menu = noteA.open();
+    cell.empty();
+    const noteB = renderInto(cell, app, "2 - High");
+    expect(menu.open).toBe(false);
+    menu.pick("[0 - top]");
+    menu.pick("Clear");
+    expect(noteA.onChange).not.toHaveBeenCalled();
+    expect(noteB.onChange).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing from a dropdown whose pill left the page", () => {
+    const { pillEl, onChange, open } = renderValue("2 - High");
+    const menu = open();
+    pillEl.isConnected = false;
+    menu.pick("[0 - top]");
+    menu.pick("Clear");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("applySettings", () => {
+  /** The plugin, hooked in, with a disk that never finishes writing. */
+  function pluginWith(...properties: DropdownProperty[]) {
+    const app = appWith(results());
+    const plugin = new (DropdownPropertiesPlugin as unknown as new (app: App) => DropdownPropertiesPlugin)(app.app);
+    plugin.settings = { properties };
+    const saveData = vi.fn(() => new Promise<void>(() => {}));
+    plugin.saveData = saveData;
+    installDropdownWidget(plugin);
+    app.changedKeys();
+    return { app, plugin, saveData };
+  }
+
+  it.each<[string, DropdownPropertiesSettings, string[]]>([
+    ["removes a property", { properties: [priority] }, ["changed status"]],
+    ["renames a property", { properties: [priority, { ...status, name: "Stage" }] }, ["changed status", "changed stage"]],
+    ["removes every property", { properties: [] }, ["changed priority", "changed status"]],
+  ])("%s before the save finishes", (_name, next, changed) => {
+    const { app, plugin, saveData } = pluginWith(priority, status);
+    const { onChange, open } = renderInto(new FakeElement(), app, "open", "status");
+    const menu = open();
+
+    void plugin.applySettings(next);
+    expect(menu.open).toBe(false);
+    expect(app.changedKeys()).toEqual(changed);
+    expect(app.typeOf("open", "status")).toBe("text");
+    menu.pick("[Clear]");
+    menu.pick("Clear");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(saveData).toHaveBeenCalledExactlyOnceWith(next);
+  });
+
+  it("repaints pills with the new options, and leaves rows alone when only the options changed", () => {
+    const { app, plugin } = pluginWith(priority, status);
+    const { pillEl, onChange, open } = renderInto(new FakeElement(), app, "open", "status");
+    const menu = open();
+
+    void plugin.applySettings({ properties: [priority, { name: "STATUS", options: [{ label: "done", color: "#000000" }] }] });
+    expect(app.changedKeys()).toEqual([]);
+    expect(pillEl.dataset.dropdownKind).toBe("unknown");
+    expect(menu.open).toBe(false);
+    menu.pick("[Clear]");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(open().shown).toEqual(["[done]", "---", "Clear"]);
+  });
+
+  it("keeps its own copy of the settings", () => {
+    const { plugin } = pluginWith();
+    const next = { properties: [structuredClone(status)] };
+    void plugin.applySettings(next);
+    next.properties.length = 0;
+    expect(plugin.settings.properties).toEqual([status]);
+  });
+
+  it("tells Obsidian about every configured property, in lowercase, when turned on and off", () => {
+    const app = appWith(results());
+    const uninstall = install(app.app, priority, status);
+    expect(app.changedKeys()).toEqual(["changed priority", "changed status"]);
+    uninstall();
+    expect(app.changedKeys()).toEqual(["changed priority", "changed status"]);
   });
 });
 
@@ -184,7 +468,7 @@ describe("the startup check", () => {
   it("accepts results like 1.15's, and gives the native field back on uninstall", () => {
     const { app, typeOf } = appWith(results());
     const uninstall = install(app);
-    expect(typeOf("2 - High")).toBe(PRIORITY_TYPE);
+    expect(typeOf("2 - High")).toBe(WIDGET_TYPE);
     expect(notices).toEqual([]);
     uninstall();
     expect(typeOf("2 - High")).toBe("text");
@@ -195,7 +479,7 @@ describe("the startup check", () => {
     addMethod(classes.Base, "finishPopoverEdit");
     const { app, typeOf } = appWith(classes);
     install(app);
-    expect(typeOf("2 - High")).toBe(PRIORITY_TYPE);
+    expect(typeOf("2 - High")).toBe(WIDGET_TYPE);
     expect(notices).toEqual([]);
   });
 
@@ -238,7 +522,7 @@ describe("the startup check", () => {
     addMethod(classes[target], name);
     const { app, typeOf } = appWith(classes);
     install(app);
-    expect(typeOf("2 - High")).toBe(PRIORITY_TYPE);
+    expect(typeOf("2 - High")).toBe(WIDGET_TYPE);
     expect(notices).toEqual([]);
   });
 });
