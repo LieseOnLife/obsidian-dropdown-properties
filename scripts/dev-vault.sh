@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Builds the plugin, (re)creates the two scratch vaults with seed notes, links the build into
 # each, opens them in Obsidian and enables the plugin. Re-running resets the seed notes.
-#   test-vault:   priority type inferred (checkbox, from the true/false notes)
-#   test-vault-2: priority explicitly assigned checkbox in .obsidian/types.json
-# Obsidian names a vault after its folder, so the CLI calls them vault=test-vault / test-vault-2.
+#   dropdown-properties-test-vault:   priority type inferred (checkbox, from the true/false notes)
+#   dropdown-properties-test-vault-2: priority explicitly assigned checkbox in .obsidian/types.json
+# Obsidian names a vault after its folder, and the CLI picks one by that name.
 # Never point this at a real vault.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 state="$HOME/.local/state/dropdown-properties"
 plugin_id="dropdown-properties"
+vaults=(dropdown-properties-test-vault dropdown-properties-test-vault-2)
 
 (cd "$repo" && npm run build --silent)
 
@@ -67,15 +68,15 @@ views:
 EOF
 }
 
-seed_vault "$state/test-vault" '{"status":"text"}'
-seed_vault "$state/test-vault-2" '{"priority":"checkbox","status":"text"}'
+seed_vault "$state/${vaults[0]}" '{"status":"text"}'
+seed_vault "$state/${vaults[1]}" '{"priority":"checkbox","status":"text"}'
 
 # obsidian://open only opens vaults Obsidian already knows. The script never registers one
 # itself (that means editing Obsidian's global config) and never quits Obsidian (that would
 # close the real vault windows too), so a new scratch vault is opened once by hand.
 config="$HOME/Library/Application Support/obsidian/obsidian.json"
 missing=()
-for name in test-vault test-vault-2; do
+for name in "${vaults[@]}"; do
   jq -e --arg p "$state/$name" '.vaults | any(.path == $p)' "$config" > /dev/null 2>&1 || missing+=("$state/$name")
   # The CLI picks a vault by folder name, so a second registered vault with this name could be
   # the one it talks to.
@@ -95,7 +96,7 @@ fi
 # The vault path as a JavaScript string literal, so a quote in $HOME can't break the eval.
 js_path() { jq -n --arg p "$state/$1" '$p'; }
 
-for name in test-vault test-vault-2; do
+for name in "${vaults[@]}"; do
   open "obsidian://open?path=$state/$name"
   for _ in $(seq 60); do
     obsidian vault="$name" eval code="app.vault.adapter.basePath === $(js_path "$name") || null" 2>/dev/null | grep -q true && break
@@ -103,7 +104,7 @@ for name in test-vault test-vault-2; do
   done
 done
 
-for vault in test-vault test-vault-2; do
+for vault in "${vaults[@]}"; do
   result="$(obsidian vault="$vault" eval code="(async () => {
     // Belt and braces for the name check above: act only inside the scratch vault.
     if (app.vault.adapter.basePath !== $(js_path "$vault")) throw new Error('not the scratch vault: ' + app.vault.adapter.basePath);
