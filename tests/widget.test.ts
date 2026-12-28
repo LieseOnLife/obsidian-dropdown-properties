@@ -366,29 +366,79 @@ describe("an open dropdown", () => {
   });
 });
 
-describe("a recycled Bases cell", () => {
-  it("gets a new widget from every call, so Obsidian 1.15.1 never keeps the old pill", () => {
-    const { app, manager } = appWith(results());
-    install(app);
-    const first = manager.getTypeInfo("priority", "2 - High");
-    const second = manager.getTypeInfo("priority", "2 - High");
-    expect(first.inferred).toBe(first.expected);
-    expect(second.inferred).not.toBe(first.inferred);
+describe("a Bases cell", () => {
+  /** A cell as in Obsidian 1.15.1: it keeps its pill while the widget object and the raw value stay the same. */
+  function basesCell(app: FakeApp, key = "priority") {
+    const el = new FakeElement();
+    const writes: string[] = [];
+    let note = "";
+    let kept: { widget: object; raw: string } | undefined;
+    const render = (next: string, value: unknown) => {
+      note = next;
+      const { inferred, expected } = app.manager.getTypeInfo(key, value);
+      expect(expected).toBe(inferred);
+      const raw = JSON.stringify(value);
+      if (kept?.widget === inferred && kept.raw === raw) return;
+      kept = { widget: inferred, raw };
+      el.empty();
+      const widget = inferred as unknown as { render(el: FakeElement, value: unknown, context: object): void };
+      widget.render(el, value, { key, onChange: (now: unknown) => writes.push(`${note}: ${String(now)}`) });
+    };
+    return { el, writes, render };
+  }
+  const click = (pillEl: FakeElement | undefined) => {
+    pillEl?.dispatchEvent(new Event("click"));
+    return menus.at(-1);
+  };
+
+  it("keeps its pill when it's rendered again for the same note, so a mouse press still becomes a click", () => {
+    const app = appWith(results());
+    const plugin = { app: app.app, settings: { properties: [priority] } };
+    installDropdownWidget(plugin);
+    const { el, writes, render } = basesCell(app, "Priority");
+    render("A", "2 - High");
+    const pressed = el.children[0];
+    plugin.settings = structuredClone(plugin.settings);
+    render("A", "2 - High");
+    expect(el.children[0]).toBe(pressed);
+    click(pressed)?.pick("[0 - top]");
+    expect(writes).toEqual(["A: 0 - top"]);
   });
 
-  it("closes the old note's dropdown, which then writes to neither note", () => {
+  it("closes the dropdown when it moves to another note with the same value, and writes only from a new one", () => {
     const app = appWith(results());
-    install(app.app);
-    const cell = new FakeElement();
-    const noteA = renderInto(cell, app, "2 - High");
-    const menu = noteA.open();
-    cell.empty();
-    const noteB = renderInto(cell, app, "2 - High");
+    install(app.app, priority, status);
+    const { el, writes, render } = basesCell(app);
+    render("A", "2 - High");
+    const menu = click(el.children[0]);
+    app.widgetFor("open", "status");
+    expect(menu?.open).toBe(true);
+
+    render("B", "2 - High");
+    expect(menu?.open).toBe(false);
+    menu?.pick("[0 - top]");
+    menu?.pick("Clear");
+    expect(writes).toEqual([]);
+
+    click(el.children[0])?.pick("Clear");
+    expect(writes).toEqual(["B: null"]);
+  });
+});
+
+describe("a pill that was replaced", () => {
+  it("closes its dropdown when a pill for another property takes its place, and writes nothing", () => {
+    const app = appWith(results());
+    install(app.app, priority, status);
+    const row = new FakeElement();
+    const before = renderInto(row, app, "2 - High");
+    const menu = before.open();
+    row.empty();
+    const after = renderInto(row, app, "2 - High", "status");
     expect(menu.open).toBe(false);
     menu.pick("[0 - top]");
     menu.pick("Clear");
-    expect(noteA.onChange).not.toHaveBeenCalled();
-    expect(noteB.onChange).not.toHaveBeenCalled();
+    expect(before.onChange).not.toHaveBeenCalled();
+    expect(after.onChange).not.toHaveBeenCalled();
   });
 
   it("writes nothing from a dropdown whose pill left the page", () => {

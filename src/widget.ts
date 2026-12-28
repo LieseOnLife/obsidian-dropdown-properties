@@ -14,9 +14,11 @@ import { findProperty, type DropdownPropertiesSettings } from "./settings";
  * `assignedWidgets` / `.obsidian/types.json`.
  *
  * Recycled Bases cells: while scrolling, a table moves its cells onto other notes. Obsidian 1.15.1
- * keeps the cell's rendered widget if `getTypeInfo` returns the same widget object and the raw value
- * is equal, without telling the widget, so a menu opened for one note would write to another. Each
- * call therefore returns a new widget object, which makes the cell drop the old pill.
+ * keeps the cell's pill if `getTypeInfo` returns the same widget object and the raw value is equal,
+ * without telling the pill, so a menu opened for one note would write to another. A cell always asks
+ * `getTypeInfo` when it moves, so every value call closes the open menus of that property first. The
+ * widget object must stay the same between calls: pressing the mouse on a cell also makes the table
+ * render it again, and a new object would replace the pill mid-press, before its click.
  *
  * Refresh: every rendered pill registers itself in `livePills`, and `refreshWidgets()` re-renders
  * each one in place with the current options. Bases renders cells before attaching them, so "not
@@ -247,6 +249,11 @@ class DropdownPill implements RenderedWidget {
     return this.pillEl.isConnected;
   }
 
+  /** Whether this pill edits the property with this lowercase name. */
+  edits(lowerKey: string): boolean {
+    return this.context.key.toLowerCase() === lowerKey;
+  }
+
   /** The property this pill edits, or undefined once it's no longer configured. */
   private get property(): DropdownProperty | undefined {
     return findProperty(this.host.settings.properties, this.context.key);
@@ -274,6 +281,7 @@ class DropdownPill implements RenderedWidget {
   }
 
   closeMenu(): void {
+    openedPills.delete(this);
     this.menuToken++;
     const menu = this.menu;
     this.menu = null;
@@ -284,6 +292,7 @@ class DropdownPill implements RenderedWidget {
     this.closeMenu();
     const { property } = this;
     if (!property) return;
+    openedPills.add(this);
     const token = this.menuToken;
     const { name, options } = property;
     const current = matchOption(this.value, options);
@@ -336,20 +345,19 @@ class DropdownPill implements RenderedWidget {
 const livePills = new Set<WeakRef<DropdownPill>>();
 const collected = new FinalizationRegistry<WeakRef<DropdownPill>>((ref) => livePills.delete(ref));
 
-/** The last pill rendered into each element. */
-const pillIn = new WeakMap<HTMLElement, DropdownPill>();
+/** Pills whose last menu could still write: from opening it until `closeMenu()`, even if it was dismissed before that. */
+const openedPills = new Set<DropdownPill>();
 
 function track(pill: DropdownPill): void {
   // Obsidian doesn't tell a pill it replaces, whose open menu would stay up and do nothing.
-  pillIn.get(pill.containerEl)?.closeMenu();
-  pillIn.set(pill.containerEl, pill);
+  for (const opened of openedPills) if (!opened.connected) opened.closeMenu();
   const ref = new WeakRef(pill);
   livePills.add(ref);
   collected.register(pill, ref);
 }
 
 function closeAllMenus(): void {
-  for (const ref of livePills) ref.deref()?.closeMenu();
+  for (const pill of openedPills) pill.closeMenu();
 }
 
 function forgetAll(): void {
@@ -397,27 +405,37 @@ export function installDropdownWidget(host: PillHost): () => void {
   const { mtm, getTypeInfo: previous } = found;
   let active = true;
 
-  const widgetFor = ({ name }: DropdownProperty): PropertyWidget => ({
-    type: WIDGET_TYPE,
-    name: () => name,
-    icon: "lucide-flag",
-    validate: () => true,
-    render: (el, value, context) => {
-      const pill = new DropdownPill(el, value, host, context, () => active);
-      track(pill);
-      return pill;
-    },
-  });
+  /** One widget per lowercase property name, kept through settings changes; see the module comment. */
+  const widgets = new Map<string, PropertyWidget>();
+  const widgetFor = (lowerKey: string): PropertyWidget => {
+    let widget = widgets.get(lowerKey);
+    if (!widget) {
+      widget = {
+        type: WIDGET_TYPE,
+        name: () => findProperty(host.settings.properties, lowerKey)?.name ?? lowerKey,
+        icon: "lucide-flag",
+        validate: () => true,
+        render: (el, value, context) => {
+          const pill = new DropdownPill(el, value, host, context, () => active);
+          track(pill);
+          return pill;
+        },
+      };
+      widgets.set(lowerKey, widget);
+    }
+    return widget;
+  };
 
   let ownBefore: PropertyDescriptor | undefined;
   let fileOpenRef: EventRef | undefined;
   const override = function (this: MetadataTypeManager, ...args: [string, unknown?]): TypeInfo {
     const key: unknown = args[0];
     if (active && args.length >= 2 && typeof key === "string") {
-      const property = findProperty(host.settings.properties, key);
-      if (property) {
-        // A new object every time, so a recycled Bases cell never keeps a pill; see the module comment.
-        const widget = widgetFor(property);
+      if (findProperty(host.settings.properties, key)) {
+        const lowerKey = key.toLowerCase();
+        // The caller may be a Bases cell moving to another note; see the module comment.
+        for (const pill of openedPills) if (pill.edits(lowerKey)) pill.closeMenu();
+        const widget = widgetFor(lowerKey);
         return { expected: widget, inferred: widget };
       }
     }
