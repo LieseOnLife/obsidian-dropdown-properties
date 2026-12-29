@@ -119,17 +119,16 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
     }
   }
   class FakeToggle {
-    /** Obsidian's checkbox, inside its toggle element. A click on it switches it. */
-    readonly input = new FakeElement().createEl("input", {});
-    readonly toggleEl = { querySelector: () => this.input };
+    /** Takes focus and clicks. Its checkbox can't be focused in Obsidian. */
+    readonly toggleEl = new FakeElement().createEl("label", {});
     setValue(value: boolean): this {
-      this.input.value = String(value);
+      this.toggleEl.value = String(value);
       return this;
     }
     onChange(callback: (value: boolean) => void): this {
-      this.input.addEventListener("click", () => {
-        this.setValue(this.input.value !== "true");
-        callback(this.input.value === "true");
+      this.toggleEl.addEventListener("click", () => {
+        this.setValue(this.toggleEl.value !== "true");
+        callback(this.toggleEl.value === "true");
       });
       return this;
     }

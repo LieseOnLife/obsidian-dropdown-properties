@@ -260,9 +260,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     const rows = this.rows[p];
     if (!property || !rows) return;
     setting.addToggle((toggle) => {
-      const { toggleEl } = toggle;
-      // Obsidian puts the checkbox that takes focus inside `toggleEl`.
-      (toggleEl.querySelector("input") ?? toggleEl).setAttribute("aria-label", `Allow multiple values for property ${p + 1}`);
+      toggle.toggleEl.setAttribute("aria-label", `Allow multiple values for property ${p + 1}`);
       toggle.setValue(property.multi === true).onChange((multi) => {
         if (multi) property.multi = true;
         else delete property.multi;
