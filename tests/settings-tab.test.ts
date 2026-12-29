@@ -28,6 +28,7 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
       this.text = text;
     }
     addClass(): void {}
+    removeClass(): void {}
     getAttribute(name: string): string | null {
       return this.attributes[name] ?? null;
     }
@@ -61,6 +62,7 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
     pills: [] as FakeElement[],
     names: [] as string[],
     errors: new Map<object, string>(),
+    toggles: new Set<object>(),
     focused: null as FakeElement | null,
     selected: null as FakeElement | null,
     modal: null as FakeModal | null,
@@ -117,6 +119,24 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
       return this;
     }
   }
+  class FakeToggle {
+    /** Takes focus and clicks. Its checkbox can't be focused in Obsidian. */
+    readonly toggleEl = new FakeElement().createEl("label", {});
+    constructor() {
+      screen.toggles.add(this.toggleEl);
+    }
+    setValue(value: boolean): this {
+      this.toggleEl.value = String(value);
+      return this;
+    }
+    onChange(callback: (value: boolean) => void): this {
+      this.toggleEl.addEventListener("click", () => {
+        this.setValue(this.toggleEl.value !== "true");
+        callback(this.toggleEl.value === "true");
+      });
+      return this;
+    }
+  }
   class FakeSetting {
     readonly nameEl = new FakeElement();
     readonly controlEl = new FakeElement();
@@ -133,6 +153,10 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
     }
     addButton(build: (button: FakeButton) => void): this {
       build(new FakeButton());
+      return this;
+    }
+    addToggle(build: (toggle: FakeToggle) => void): this {
+      build(new FakeToggle());
       return this;
     }
     setErrorMessage(message: string | null): this {
@@ -213,7 +237,8 @@ function hold(label: string, pointer = {}): () => void {
 /** The pointer goes down on a button, or on empty space. */
 function press(buttonEl: object | null, pointer = {}): void {
   const down = Object.assign(new Event("capture pointerdown"), { button: 0, isPrimary: true }, pointer);
-  Object.defineProperty(down, "target", { value: { closest: () => buttonEl } });
+  const own = buttonEl && screen.toggles.has(buttonEl) ? ".checkbox-container" : "button";
+  Object.defineProperty(down, "target", { value: { closest: (selector: string) => (selector.split(", ").includes(own) ? buttonEl : null) } });
   tab.containerEl.dispatchEvent(down);
 }
 /** The click that ends a tap: it passes through the tab to the control. A key press clicks with a detail of 0. */
@@ -346,7 +371,7 @@ describe("a new property", () => {
   };
   beforeEach(() => {
     vi.useFakeTimers();
-    notes = [{ status: "open", stage: "beta" }, { status: "done", stage: "alpha" }, { status: "open", stage: ["gamma"] }];
+    notes = [{ status: "open", stage: "beta" }, { status: "done", stage: "alpha" }, { status: "open", stage: [["nested"]] }];
     click("Add property");
   });
   afterEach(() => {
@@ -594,6 +619,100 @@ describe("a new property", () => {
   });
 });
 
+describe("Allow multiple values", () => {
+  const TOGGLE = "Allow multiple values for property 2";
+  const property = () => host.settings.properties[1];
+  const flip = () => {
+    click(TOGGLE);
+    vi.runAllTimers();
+  };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    notes = [{ status: ["eng", "product"], stage: ["b", "a"] }, { status: ["product", "ops"], stage: "c" }, { status: "eng" }];
+    click("Add property");
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("fills a new property with whole lists while off, and with their items while on", () => {
+    expect(labels(1)?.sort()).toEqual(["[eng, product]", "[product, ops]", "eng"]);
+    expect(control(TOGGLE).value).toBe("false");
+
+    control(TOGGLE).focus();
+    flip();
+    expect(screen.focused).toBe(control(TOGGLE));
+    expect(property()?.multi).toBe(true);
+    expect(labels(1)).toEqual(["eng", "ops", "product"]);
+    expect(pillColors().slice(6)).toEqual(["#880e4f", "#fa206c", "#ffbad2"]);
+    expect(control("Label of option 2 of property 2").value).toBe("ops");
+    expect([control(TOGGLE).value, errors()]).toEqual(["true", []]);
+
+    flip();
+    expect(property()).not.toHaveProperty("multi");
+    expect(labels(1)?.sort()).toEqual(["[eng, product]", "[product, ops]", "eng"]);
+  });
+
+  it("stays on for the values of the next name", () => {
+    flip();
+    enter("Name of property 2", "stage");
+    vi.runAllTimers();
+    expect(labels(1)).toEqual(["a", "b", "c"]);
+  });
+
+  it("takes the click that leaves a changed name, though new options wait to be shown", () => {
+    press(control(TOGGLE));
+    enter("Name of property 2", "stage");
+    vi.runAllTimers();
+    tab.containerEl.win.dispatchEvent(new Event("pointerup"));
+    clickThrough(TOGGLE);
+    vi.runAllTimers();
+    expect(property()?.multi).toBe(true);
+    expect(labels(1)).toEqual(["a", "b", "c"]);
+  });
+
+  it("keeps edited options, and saves only once none is a whole list", () => {
+    enter("Label of option 3 of property 2", "design");
+    const kept = labels(1);
+    flip();
+    const listProblems = errors();
+    expect(listProblems.length).toBeGreaterThan(0);
+    expect(new Set(listProblems)).toEqual(new Set(["Add each item as its own option, without the brackets."]));
+    expect(property()).not.toHaveProperty("multi");
+
+    flip();
+    expect([errors(), labels(1)]).toEqual([[], kept]);
+    flip();
+    kept?.forEach((label, i) => enter(`Label of option ${i + 1} of property 2`, label.replace(/^\[|\]$/g, "")));
+    expect(errors()).toEqual([]);
+    expect(property()?.multi).toBe(true);
+  });
+
+  it("shows newer settings once switching back undoes the only unsaved edit, and keeps focus", () => {
+    enter("Label of option 1 of property 1", "[a, b]");
+    const FIRST = "Allow multiple values for property 1";
+    click(FIRST);
+    expect(errors()).not.toEqual([]);
+    const newer = structuredClone(host.settings);
+    newer.properties[1]!.options[0]!.label = "newer";
+    host.settings = newer;
+    tab.settingsChanged();
+    expect(control("Label of option 1 of property 2").value).not.toBe("newer");
+    control(FIRST).focus();
+    click(FIRST);
+    expect(control("Label of option 1 of property 2").value).toBe("newer");
+    expect(screen.focused).toBe(control(FIRST));
+  });
+
+  it("leaves the options of a property that isn't new alone", () => {
+    const kept = labels(0);
+    click("Allow multiple values for property 1");
+    vi.runAllTimers();
+    expect(host.settings.properties[0]?.multi).toBe(true);
+    expect(labels(0)).toEqual(kept);
+  });
+});
+
 describe("undo reset", () => {
   const custom: DropdownPropertiesSettings = {
     properties: [
@@ -627,6 +746,15 @@ describe("undo reset", () => {
     enter("Name of property 1", "urgency");
     click("Undo reset");
     expect(host.settings).toEqual(custom);
+  });
+
+  it("brings back labels from an earlier version that can't be saved now", () => {
+    const earlier = { properties: [{ name: "teams", options: [option("[eng,product]", "#111111"), option("[eng, product]", "#222222")] }] };
+    open(earlier);
+    reset();
+    expect(names()).toEqual(["priority"]);
+    click("Undo reset");
+    expect(host.settings).toEqual(earlier);
   });
 
   it("goes back to the latest reset that discarded something", () => {

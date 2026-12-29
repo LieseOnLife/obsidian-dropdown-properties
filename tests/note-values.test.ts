@@ -26,8 +26,21 @@ describe("labelsInNotes", () => {
   });
 
   it("leaves out values that no label can match or show", () => {
-    const values = ["", "  ", null, 2.5, NaN, Infinity, 2 ** 53, ["open"], [2], { a: "b" }, "In\nprogress", "open\n"];
+    const values = ["", "  ", null, 2.5, NaN, Infinity, 2 ** 53, { a: "b" }, "In\nprogress", "open\n", "[a, b]", []];
     expect(labelsInNotes(status(...values), "status")).toEqual([]);
+    expect(labelsInNotes(status(...values, values), "status", true)).toEqual([]);
+  });
+
+  it("turns each flat list into one label, and leaves out lists that no label can describe", () => {
+    const lists = [["eng", "product"], ["eng", "product"], ["product", "eng"], [2, true], ["a, b"], [["a"]], ["a", null], [" a"], ["[[Link]]"]];
+    expect(labelsInNotes(status("eng", ...lists), "status").sort()).toEqual(["[2, true]", "[eng, product]", "[product, eng]", "eng"]);
+  });
+
+  it("with multiple values, lists each item of the lists once, with the single values", () => {
+    const lists = [["product", "eng"], ["eng", 2, true, null, " ", "In\nprogress", ["nested"], "[a, b]"], ["a, b", "[[Link]]"]];
+    expect(labelsInNotes(status("eng", "design", ...lists), "status", true).sort()).toEqual(
+      ["2", "[[Link]]", "a, b", "design", "eng", "product", "true"].sort(),
+    );
   });
 
   it("matches the property name in any letter case, like the pills do", () => {

@@ -55,7 +55,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   /** The settings `draft` started from or was last saved as, as JSON. While `draft` equals it, there's nothing to save. */
   private synced = "";
   private rows: PropertyRows[] = [];
-  /** Whether a rename replaced options whose old rows are still on screen. */
+  /** Whether a rename or mode switch replaced options whose old rows are still on screen. */
   private stale = false;
   /** Whether the field in use holds an edit that no `change` event has reported yet, or may have its list or picker open. */
   private typing = false;
@@ -64,8 +64,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   /** The rows on screen when the pointer last went down, until its click. */
   private pressedRows: PropertyRows[] | null = null;
   private addPropertyEl: HTMLButtonElement | null = null;
-  /** The name and labels that properties added to this draft were last filled with. */
-  private readonly filled = new WeakMap<DropdownProperty, { name: string; labels: string }>();
+  /** The name, mode and labels that properties added to this draft were last filled with. */
+  private readonly filled = new WeakMap<DropdownProperty, { name: string; multi: boolean; labels: string }>();
   /** The properties the last reset replaced, for "Undo reset". Kept only in memory. */
   private beforeReset: DropdownProperty[] | null = null;
 
@@ -82,7 +82,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
         // Only the main button and the first finger click.
         if (button !== 0 || !isPrimary) return;
         this.pressedRows = this.rows;
-        if ((target as Element).closest("button")) this.holdRedraw();
+        if ((target as Element).closest("button, .checkbox-container")) this.holdRedraw();
       },
       { capture: true },
     );
@@ -150,8 +150,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
       {
         name: "Add a property",
         desc:
-          "Its options start as the text, whole numbers and true/false values your notes already have, topped up to at least three. " +
-          "Until you edit an option or close Settings, renaming the property fills them again.",
+          "Its options start as the text, whole numbers, true/false values and lists your notes already have, topped up to at least three. " +
+          "Until you edit an option or close Settings, renaming the property or switching Allow multiple values fills them again.",
         render: (setting) => {
           setting.addButton((button) => {
             button.setButtonText("Add property").onClick(() => this.addProperty());
@@ -200,6 +200,13 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
           render: (setting) => this.renderName(setting, p),
         },
         {
+          name: "Allow multiple values",
+          desc:
+            "Off: a note has one option. An option like [a, b] saves that whole list. " +
+            "On: a note has any combination of options, each shown as its own pill.",
+          render: (setting) => this.renderMulti(setting, p),
+        },
+        {
           name: "Color sequence",
           desc: "Recolors every option of this property.",
           render: (setting) => this.renderSequence(setting, p),
@@ -246,6 +253,26 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     });
     this.addIconButton(setting, "lucide-trash-2", `Delete property ${p + 1}`, false, () => this.deleteProperty(p));
     rows.showNameProblem?.();
+  }
+
+  private renderMulti(setting: Setting, p: number): void {
+    const property = this.draft[p];
+    const rows = this.rows[p];
+    if (!property || !rows) return;
+    setting.addToggle((toggle) => {
+      toggle.toggleEl.setAttribute("aria-label", `Allow multiple values for property ${p + 1}`);
+      toggle.setValue(property.multi === true).onChange((multi) => {
+        if (multi) property.multi = true;
+        else delete property.multi;
+        // Before saving, because a list option such as [a, b] isn't valid with multiple values.
+        this.refill(property);
+        // Rows of replaced options are redrawn instead.
+        if (!this.stale) for (const row of rows.options) row.showProblem();
+        this.commitField();
+        // Switching back can undo the only unsaved edit, and the switch keeps focus.
+        if (this.outdated) this.updateInPlace();
+      });
+    });
   }
 
   private renderSequence(setting: Setting, p: number): void {
@@ -333,7 +360,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
         paintPill();
       },
       showProblem: () => {
-        const problem = optionProblem(property.options, i);
+        const problem = optionProblem(property.options, i, property.multi);
         setting.setErrorMessage(problem);
         labelEl.setAttribute("aria-invalid", String(problem !== null));
       },
@@ -355,7 +382,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
 
   private addProperty(): void {
     const property = newProperty(this.draft, (name) => labelsInNotes(this.app, name));
-    this.filled.set(property, { name: property.name, labels: labelsOf(property) });
+    this.filled.set(property, { name: property.name, multi: false, labels: labelsOf(property) });
     this.draft.push(property);
     this.redraw();
     const nameEl = this.rows.at(-1)?.nameEl;
@@ -442,7 +469,9 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   private replaceAll(properties: DropdownProperty[]): void {
     this.synced = JSON.stringify(this.host.settings.properties);
     this.draft = properties;
-    this.redraw();
+    // The defaults and the settings from before a reset were both in use, even with labels that can't be saved now.
+    this.commit(true);
+    this.update();
   }
 
   /** Saves the draft if it's valid, then redraws the rows from it. */
@@ -460,27 +489,28 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   }
 
   /**
-   * Saves the draft if it's valid, with the values of each new name. The option buttons call it first,
+   * Saves the draft if it's valid or was in use before, with the values of each new name. The option buttons call it first,
    * because on a phone or tablet a tap can come before the field in use reports its change.
    */
-  private commit(): void {
-    if (JSON.stringify(this.draft) === this.synced || validateProperties(this.draft) !== null) return;
+  private commit(wasInUse = false): void {
+    if (JSON.stringify(this.draft) === this.synced || validateProperties(this.draft, wasInUse) !== null) return;
     for (const property of this.draft) this.refill(property);
     this.synced = JSON.stringify(this.draft);
     void this.host.applySettings({ properties: this.draft });
   }
 
-  /** Gives a renamed new property the values of its new name, unless its options were edited since it was filled. */
+  /** Gives a new property the values of its new name or mode, unless its options were edited since it was filled. */
   private refill(property: DropdownProperty): void {
+    const { name, multi = false } = property;
     const filled = this.filled.get(property);
-    if (!filled || filled.name === property.name) return;
+    if (!filled || (filled.name === name && filled.multi === multi)) return;
     const sequenceId = matchingSequenceId(property.options);
     if (sequenceId === null || labelsOf(property) !== filled.labels) {
       this.filled.delete(property);
       return;
     }
-    property.options = starterOptions(labelsInNotes(this.app, property.name), sequenceId);
-    this.filled.set(property, { name: property.name, labels: labelsOf(property) });
+    property.options = starterOptions(labelsInNotes(this.app, name, multi), sequenceId);
+    this.filled.set(property, { name, multi, labels: labelsOf(property) });
     this.stale = true;
   }
 
@@ -506,7 +536,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   }
 
   /**
-   * Shows the options that a rename brought, once focus has reached the next control and can be kept there.
+   * Shows the options that a rename or mode switch brought, once focus has reached the next control and can be kept there.
    * While something is being typed, that waits until its field is left: a redrawn field wouldn't report the edit.
    */
   private showRefilled(): void {

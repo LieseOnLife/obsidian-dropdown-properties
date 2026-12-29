@@ -1,5 +1,16 @@
 import { Menu, Notice, type App, type EventRef } from "obsidian";
-import { describeRaw, matchOption, textColorFor, valueOf, type DropdownOption, type DropdownProperty, type OptionMatch } from "./options";
+import {
+  describeRaw,
+  matchMulti,
+  matchOption,
+  optionValue,
+  textColorFor,
+  toggleMultiOption,
+  type DropdownOption,
+  type DropdownProperty,
+  type ItemMatch,
+  type OptionMatch,
+} from "./options";
 import { findProperty, type DropdownPropertiesSettings } from "./settings";
 
 /**
@@ -43,6 +54,11 @@ interface RenderedWidget {
   setValue(value: unknown): void;
   /** Since 1.16. Obsidian calls it on every property when a note closes, so without it a tab can't leave the note. */
   finishPopoverEdit(): void;
+}
+
+/** The parts of a note view that lead to the current values of its Properties rows. */
+interface NoteView {
+  metadataEditor?: { rendered?: { valueEl: HTMLElement; entry: { value: unknown } }[] };
 }
 
 /** Methods of a built-in render result that our pill has, or that only the built-in classes call. */
@@ -179,6 +195,7 @@ export function renderPill(
   options: readonly DropdownOption[],
 ): void {
   el.empty();
+  el.removeClass("dropdown-pill-list");
   el.addClass("dropdown-pill");
   el.dataset.dropdownKind = match.kind;
   el.style.removeProperty("--dropdown-bg");
@@ -191,7 +208,9 @@ export function renderPill(
       el.title = `${propertyName}: ${match.option.label}. Click to change.`;
       break;
     case "unknown": {
-      const text = describeRaw(match.raw);
+      // Only an item of a list can be blank text; without quotes its pill would collapse.
+      const raw = describeRaw(match.raw);
+      const text = raw.trim() ? raw : JSON.stringify(raw);
       el.setText(text);
       el.title = `"${text}" doesn't match any of the ${options.length} options for ${propertyName}. Click to pick one.`;
       break;
@@ -200,6 +219,30 @@ export function renderPill(
       el.setText(`Pick ${propertyName}`);
       el.title = `No ${propertyName} set. Click to pick an option.`;
       break;
+  }
+}
+
+/** Whether two frontmatter values are the same. Nested lists and objects that were read separately count as different. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (!Array.isArray(a) || !Array.isArray(b)) return Object.is(a, b);
+  return a.length === b.length && a.every((item, i) => Object.is(item, b[i]));
+}
+
+/** Renders one pill per item into `el`, replacing its contents. `el` itself stays the button that opens the menu. */
+function renderPillList(el: HTMLElement, matches: readonly ItemMatch[], { name, options }: DropdownProperty): void {
+  el.empty();
+  el.removeClass("dropdown-pill");
+  el.addClass("dropdown-pill-list");
+  delete el.dataset.dropdownKind;
+  el.style.removeProperty("--dropdown-bg");
+  el.style.removeProperty("--dropdown-fg");
+  const items = matches.map((match) => (match.kind === "option" ? match.option.label : describeRaw(match.raw)));
+  el.title = `${name}: ${items.join(", ")}. Click to change.`;
+  for (const match of matches) {
+    const itemEl = el.createSpan();
+    renderPill(itemEl, match, name, options);
+    // The list's own tooltip names every item, also those that a Bases cell cuts off.
+    itemEl.removeAttribute("title");
   }
 }
 
@@ -263,7 +306,10 @@ class DropdownPill implements RenderedWidget {
     const { property } = this;
     // Obsidian replaces the pill with its own editor once it hears that the property is gone.
     if (!property) return this.closeMenu();
-    renderPill(this.pillEl, matchOption(this.value, property.options), property.name, property.options);
+    const { name, options, multi } = property;
+    const items = multi ? matchMulti(this.value, options) : [];
+    if (items.length > 0) renderPillList(this.pillEl, items, property);
+    else renderPill(this.pillEl, multi ? { kind: "empty" } : matchOption(this.value, options), name, options);
   }
 
   focus(): void {
@@ -288,14 +334,28 @@ class DropdownPill implements RenderedWidget {
     menu?.hide();
   }
 
+  /**
+   * Obsidian doesn't redraw a Properties row that has focus when sync, another pane or another note in the
+   * same tab changes its value, but the row knows the new one. Without it, a toggle would undo that change.
+   * A Bases table redraws its cells even with focus, so a pill there always has the current value.
+   */
+  private readRow(): void {
+    this.host.app.workspace.iterateAllLeaves(({ view }) => {
+      const row = (view as NoteView).metadataEditor?.rendered?.find(({ valueEl }) => valueEl === this.containerEl);
+      if (row && !sameValue(row.entry.value, this.value)) this.setValue(row.entry.value);
+    });
+  }
+
   private openMenu(): void {
     this.closeMenu();
+    this.readRow();
     const { property } = this;
     if (!property) return;
     openedPills.add(this);
     const token = this.menuToken;
-    const { name, options } = property;
-    const current = matchOption(this.value, options);
+    const { name, options, multi } = property;
+    const current: OptionMatch[] = multi ? matchMulti(this.value, options) : [matchOption(this.value, options)];
+    const selected = new Set(current.map((match) => (match.kind === "option" ? match.index : -1)));
     // Native menus would drop the colored pill titles to plain text.
     const menu = new Menu().setUseNativeMenu(false);
     this.menu = menu;
@@ -306,7 +366,8 @@ class DropdownPill implements RenderedWidget {
     });
     // The Properties panel's onChange writes to whichever file the leaf shows now, so a menu left
     // open across a file switch, a new value or a settings change must not write.
-    const write = (value: string | number | null, allowed: (property: DropdownProperty) => boolean): void => {
+    const write = (value: unknown, allowed: (property: DropdownProperty) => boolean): void => {
+      this.readRow();
       if (token !== this.menuToken || !this.installed() || !this.connected) return;
       const { property } = this;
       if (!property || !allowed(property)) return;
@@ -321,11 +382,14 @@ class DropdownPill implements RenderedWidget {
         });
         item
           .setTitle(title)
-          .setChecked(current.kind === "option" && current.index === index)
-          .onClick(() => write(valueOf(label), (now) => now.options.some((o) => o.label === label)));
+          .setChecked(selected.has(index))
+          .onClick(() => {
+            const value = multi ? toggleMultiOption(this.value, option) : optionValue(label);
+            write(value, (now) => now.multi === multi && now.options.some((o) => o.label === label));
+          });
       });
     });
-    if (current.kind !== "empty") {
+    if (current.some(({ kind }) => kind !== "empty")) {
       menu.addSeparator();
       // Plain text, so it can't be mistaken for an option labelled "Clear".
       menu.addItem((item) => {
