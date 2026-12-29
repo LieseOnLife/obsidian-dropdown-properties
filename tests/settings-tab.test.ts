@@ -198,15 +198,29 @@ function click(label: string): void {
   control(label).dispatchEvent(new Event("click"));
 }
 /** Holds a button down, and returns what releasing it does: a button that was replaced meanwhile gets no click. */
-function hold(label: string): () => void {
+function hold(label: string, button = 0): () => void {
   const held = control(label);
-  const down = new Event("pointerdown");
-  Object.defineProperty(down, "target", { value: { closest: () => held } });
+  const down = Object.assign(new Event("pointerdown"), { button });
+  const target = {
+    closest: () => held,
+    get isConnected() {
+      return screen.elements.includes(held);
+    },
+  };
+  Object.defineProperty(down, "target", { value: target });
   tab.containerEl.dispatchEvent(down);
   return () => {
     tab.containerEl.win.dispatchEvent(new Event("pointerup"));
     if (screen.elements.includes(held)) held.dispatchEvent(new Event("click"));
   };
+}
+/** Whether a click passing through the tab reaches the control under it. A key press clicks with a detail of 0. */
+function clickArrives(detail: number): boolean {
+  const passing = Object.assign(new Event("click", { cancelable: true }), { detail });
+  const stop = vi.spyOn(passing, "stopPropagation");
+  tab.containerEl.dispatchEvent(passing);
+  expect(passing.defaultPrevented).toBe(stop.mock.calls.length > 0);
+  return !passing.defaultPrevented;
 }
 /** Types without leaving the field: only `input` fires. */
 function type(label: string, value: string): void {
@@ -517,6 +531,31 @@ describe("a new property", () => {
     vi.runAllTimers();
     expect(control("Label of option 1 of property 2").value).toBe("alpha");
     expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
+  });
+
+  it("drops the click of a tap whose button was redrawn, but not the next one", () => {
+    enter("Name of property 2", "stage");
+    hold("Delete option 1 of property 2");
+    tab.containerEl.win.dispatchEvent(new Event("pointerup"));
+    vi.runAllTimers();
+    expect(clickArrives(1)).toBe(false);
+    hold("Delete option 1 of property 2");
+    expect(clickArrives(1)).toBe(true);
+  });
+
+  it("keeps the click of a key press after a button was redrawn under the pointer", () => {
+    enter("Name of property 2", "stage");
+    hold("Delete option 1 of property 2");
+    tab.containerEl.win.dispatchEvent(new Event("pointercancel"));
+    vi.runAllTimers();
+    expect(clickArrives(0)).toBe(true);
+  });
+
+  it("doesn't let a right-click hold up the new options", () => {
+    enter("Name of property 2", "stage");
+    hold("Add option to property 2", 2);
+    vi.runAllTimers();
+    expect(control("Label of option 1 of property 2").value).toBe("alpha");
   });
 
   it("leaves the options of a property that isn't new alone when it's renamed", () => {

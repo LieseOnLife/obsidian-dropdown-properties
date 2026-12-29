@@ -61,6 +61,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   private typing = false;
   /** Whether a button is held down. Replacing it before it's released would lose its click. */
   private pressing = false;
+  /** What the pointer last went down on, until its click. */
+  private pressed: Element | null = null;
   private addPropertyEl: HTMLButtonElement | null = null;
   /** The name and labels that properties added to this draft were last filled with. */
   private readonly filled = new WeakMap<DropdownProperty, { name: string; labels: string }>();
@@ -74,9 +76,25 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     super(app, host);
     this.loadDraft();
     this.containerEl.addEventListener("input", () => (this.typing = true));
-    this.containerEl.addEventListener("pointerdown", ({ target }) => {
-      if ((target as Element).closest("button")) this.holdRedraw();
+    this.containerEl.addEventListener("pointerdown", ({ target, button }) => {
+      this.pressed = target as Element;
+      // Only the main button clicks.
+      if (button === 0 && this.pressed.closest("button")) this.holdRedraw();
     });
+    // A tap's click comes a moment after the finger lifts. If the rows were redrawn in between, it
+    // lands on whatever took the pressed control's place, such as the Delete of another option.
+    this.containerEl.addEventListener(
+      "click",
+      (event) => {
+        const { pressed } = this;
+        this.pressed = null;
+        // The click of a key press has no detail.
+        if (event.detail === 0 || !pressed || pressed.isConnected) return;
+        event.preventDefault();
+        event.stopPropagation();
+      },
+      { capture: true },
+    );
     // Undoing an unsaved edit by hand can leave the rows outdated without anything being saved.
     this.containerEl.addEventListener("focusout", () => {
       this.typing = false;
