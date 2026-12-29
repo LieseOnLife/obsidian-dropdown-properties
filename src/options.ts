@@ -139,17 +139,16 @@ export function isDropdownProperty(value: unknown): value is DropdownProperty {
 
 /**
  * Why the option at `index` can't be saved as part of `options`, or null. Labels are compared like the values in notes are.
- * With `loading`, `[…]` labels count as any other text: versions without lists could save ones that aren't valid now.
+ * With `loading`, a single-choice `[…]` label counts as any other text: versions without lists could save ones that
+ * aren't valid now. Those versions had no `multi`, so its rule always applies.
  */
 export function optionProblem(options: readonly DropdownOption[], index: number, multi = false, loading = false): string | null {
   const option = options[index];
   if (!option) return "There is no such option.";
   if (option.label.trim() === "") return "Enter a label.";
-  if (!loading) {
-    if (multi && isListLabel(option.label)) return "Add each item as its own option, without the brackets.";
-    const listProblem = presetListProblem(option.label);
-    if (listProblem !== null) return listProblem;
-  }
+  if (multi && isListLabel(option.label)) return "Add each item as its own option, without the brackets.";
+  const listProblem = loading ? null : presetListProblem(option.label);
+  if (listProblem !== null) return listProblem;
   const keyOf = loading ? (label: string) => label : singleChoiceKey;
   const key = keyOf(option.label);
   if (options.some((other, i) => i !== index && keyOf(other.label) === key)) return "Another option already has this label.";

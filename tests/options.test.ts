@@ -430,6 +430,7 @@ describe("settingsFromData", () => {
     ["a named color", withOptions({ label: "Now", color: "pink" })],
     ["a missing color", withOptions({ label: "Now" })],
     ["an empty label", withOptions({ label: "", color: "#123456" })],
+    ["a whole-list label with multiple values on", { properties: [{ name: "teams", options: [{ ...now, label: "[a, b]" }], multi: true }] }],
   ])("falls back to the defaults with %s", (_name, data) => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(settingsFromData(data)).toEqual(DEFAULT_SETTINGS);
