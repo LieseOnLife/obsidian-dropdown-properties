@@ -363,13 +363,13 @@ describe("a property with multiple values", () => {
   const checked = (menu: InstanceType<typeof FakeMenu>) => menu.items.map((item) => item !== "separator" && item.checked === true);
 
   it("shows a pill for each item, with unmatched ones marked", () => {
-    const { pillEl } = renderValue(["product", "ops", "eng", ""], teams);
+    const { pillEl } = renderValue(["product", "ops", "eng", "", "  "], teams);
     expect([...pillEl.classes]).toEqual(["dropdown-pill-list"]);
     expect(pillEl.dataset).toEqual({});
-    expect(shown(pillEl)).toEqual(["option product", "unknown ops", "option eng", 'unknown ""']);
-    expect(pillEl.children.map(({ styles }) => styles["--dropdown-bg"])).toEqual(["#f8bbd0", undefined, "#ad1457", undefined]);
-    expect(pillEl.title).toBe("teams: product, ops, eng, . Click to change.");
-    expect(pillEl.children.map(({ title }) => title)).toEqual(["", "", "", ""]);
+    expect(shown(pillEl)).toEqual(["option product", "unknown ops", "option eng", 'unknown ""', 'unknown "  "']);
+    expect(pillEl.children.map(({ styles }) => styles["--dropdown-bg"])).toEqual(["#f8bbd0", undefined, "#ad1457", undefined, undefined]);
+    expect(pillEl.title).toBe("teams: product, ops, eng, ,   . Click to change.");
+    expect(pillEl.children.map(({ title }) => title)).toEqual(["", "", "", "", ""]);
   });
 
   it("switches between one empty pill and a list of pills, leaving nothing of the other", () => {

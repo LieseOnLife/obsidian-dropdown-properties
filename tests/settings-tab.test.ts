@@ -639,7 +639,9 @@ describe("Allow multiple values", () => {
     expect(labels(1)?.sort()).toEqual(["[eng, product]", "[product, ops]", "eng"]);
     expect(control(TOGGLE).value).toBe("false");
 
+    control(TOGGLE).focus();
     flip();
+    expect(screen.focused).toBe(control(TOGGLE));
     expect(property()?.multi).toBe(true);
     expect(labels(1)).toEqual(["eng", "ops", "product"]);
     expect(pillColors().slice(6)).toEqual(["#880e4f", "#fa206c", "#ffbad2"]);

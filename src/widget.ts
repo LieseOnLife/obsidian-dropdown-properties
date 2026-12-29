@@ -209,7 +209,8 @@ export function renderPill(
       break;
     case "unknown": {
       // Only an item of a list can be blank text; without quotes its pill would collapse.
-      const text = describeRaw(match.raw) || '""';
+      const raw = describeRaw(match.raw);
+      const text = raw.trim() ? raw : JSON.stringify(raw);
       el.setText(text);
       el.title = `"${text}" doesn't match any of the ${options.length} options for ${propertyName}. Click to pick one.`;
       break;

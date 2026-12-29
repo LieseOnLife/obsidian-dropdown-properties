@@ -51,7 +51,7 @@ function presetListProblem(label: string): string | null {
   if (parts.join() === "") return "Enter at least one item inside […].";
   if (parts.includes("")) return "Remove empty items inside […].";
   if (parts.some((part) => /[[\]]/.test(part))) return "Nested brackets aren't supported inside […].";
-  if (parts.some((part) => /[\r\n]/.test(part))) return "Remove line breaks inside […].";
+  if (/[\r\n]/.test(label)) return "Remove line breaks inside […].";
   return null;
 }
 

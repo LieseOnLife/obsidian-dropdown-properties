@@ -177,6 +177,7 @@ describe("a [list] option", () => {
     ["[a, , b]", "Remove empty items inside […]."],
     ["[a, [b]]", "Nested brackets aren't supported inside […]."],
     ["[a\nb]", "Remove line breaks inside […]."],
+    ["[a,\nb]", "Remove line breaks inside […]."],
   ])("%j can't be saved: %s", (label, problem) => {
     expect(optionProblem(optionsFor(label), 0)).toBe(problem);
   });
