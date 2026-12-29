@@ -487,7 +487,7 @@ describe("a new property", () => {
     expect(screen.focused).toBe(control("Label of option 4 of property 2"));
   });
 
-  it.each(["pointercancel", "blur"])("shows the new options after a press that ends with %s", (end) => {
+  it.each(["pointerup", "pointercancel", "blur"])("shows the new options after a press that ends with %s and no click", (end) => {
     enter("Name of property 2", "stage");
     hold("Add option to property 2");
     vi.runAllTimers();
