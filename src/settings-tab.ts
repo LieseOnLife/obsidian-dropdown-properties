@@ -109,7 +109,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
       {
         name: "Add a property",
         desc:
-          "Its options start as the text values your notes already have, topped up to at least three. " +
+          "Its options start as the text, whole numbers and true/false values your notes already have, topped up to at least three. " +
           "Until you edit an option or close Settings, renaming the property fills them again.",
         render: (setting) => {
           setting.addButton((button) => {
@@ -139,6 +139,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
 
   /** Saves an edit that never got a change event, or drops an invalid draft. */
   override hide(): void {
+    this.fillRenamed();
     this.commit();
     this.loadDraft();
     // Obsidian renders the next opening from definitions made now. It calls hide() while this tab
@@ -322,6 +323,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   }
 
   private addOption(p: number): void {
+    // Pressed straight from the name field, the new name's options may not be here yet.
+    this.fillRenamed();
     const options = this.draft[p]?.options;
     if (!options) return;
     options.push(newOption(options));
@@ -333,7 +336,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
 
   private deleteOption(p: number, i: number): void {
     const options = this.draft[p]?.options;
-    if (!options || options.length <= 1) return;
+    if (!options || options.length <= 1 || this.showRefilled(p)) return;
     options.splice(i, 1);
     this.redraw();
     this.rows[p]?.options[Math.min(i, options.length - 1)]?.labelEl.focus();
@@ -341,7 +344,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
 
   private moveOption(p: number, i: number, offset: -1 | 1): void {
     const property = this.draft[p];
-    if (!property) return;
+    if (!property || this.showRefilled(p)) return;
     property.options = moveItem(property.options, i, i + offset);
     this.redraw();
     // Follow the option, so pressing again keeps moving it. At an end that button is disabled.
@@ -392,17 +395,33 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
 
   /** Saves the draft if it's valid, then redraws the rows from it. */
   private redraw(): void {
+    this.fillRenamed();
     this.commit();
     this.update();
   }
 
-  /** Saves the draft if it's valid. Returns whether that replaced any options, which leaves their rows outdated. */
-  private commit(): boolean {
-    if (JSON.stringify(this.draft) === this.synced || validateProperties(this.draft) !== null) return false;
-    const refilled = this.draft.filter((property) => this.refill(property)).length > 0;
+  /** Saves the draft if it's valid. */
+  private commit(): void {
+    if (JSON.stringify(this.draft) === this.synced || validateProperties(this.draft) !== null) return;
     this.synced = JSON.stringify(this.draft);
     void this.host.applySettings({ properties: this.draft });
-    return refilled;
+  }
+
+  /** Refills renamed new properties in a valid draft. Returns whether that replaced any options, which leaves their rows outdated. */
+  private fillRenamed(): boolean {
+    return validateProperties(this.draft) === null && this.draft.filter((property) => this.refill(property)).length > 0;
+  }
+
+  /**
+   * For a button on one option, pressed straight from the name field: if the new name brings other options, shows
+   * those instead, because the option it was pressed for is gone. Returns whether it did.
+   */
+  private showRefilled(p: number): boolean {
+    const options = this.draft[p]?.options;
+    this.fillRenamed();
+    if (this.draft[p]?.options === options) return false;
+    this.redraw();
+    return true;
   }
 
   /** Gives a renamed new property the values of its new name, unless its options were edited since it was filled. */
@@ -421,16 +440,17 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
 
   /**
    * Saves when a field is left. Filling a renamed property redraws its rows, so that waits until focus has reached
-   * the next control and can be kept there. Anything typed before then counts as an edit and prevents the filling.
+   * the next control and can be kept there. If something is being typed by then, it waits until that field is left:
+   * saving or redrawing now would save half an edit.
    */
   private commitField(): void {
-    if (!this.draft.some((property) => (this.filled.get(property)?.name ?? property.name) !== property.name)) {
-      this.commit();
-      return;
-    }
+    this.commit();
+    if (!this.draft.some((property) => (this.filled.get(property)?.name ?? property.name) !== property.name)) return;
     setTimeout(() => {
-      if (!this.commit()) return;
-      const label = this.containerEl.ownerDocument.activeElement?.getAttribute("aria-label");
+      if (JSON.stringify(this.draft) !== this.synced || !this.fillRenamed()) return;
+      this.commit();
+      const { activeElement } = this.containerEl.ownerDocument;
+      const label = this.containerEl.contains(activeElement) ? activeElement?.getAttribute("aria-label") : null;
       this.update();
       if (label) this.containerEl.querySelector<HTMLElement>(`[aria-label="${label}"]`)?.focus();
     });

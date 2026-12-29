@@ -20,12 +20,20 @@ describe("labelsInNotes", () => {
     expect(labelsInNotes(status("10 - Low", "2 - High", "1 - Top"), "status")).toEqual(["1 - Top", "2 - High", "10 - Low"]);
   });
 
+  it("lists whole numbers and true/false with the text, once for the same label", () => {
+    expect(labelsInNotes(status(10, 2, "2", -1, false, true, "true", 0), "status").sort()).toEqual(["-1", "0", "10", "2", "false", "true"]);
+    expect(labelsInNotes(status(10, 2, 1), "status")).toEqual(["1", "2", "10"]);
+  });
+
   it("leaves out values that no label can match or show", () => {
-    expect(labelsInNotes(status("", "  ", null, 2, true, ["open"], { a: "b" }, "In\nprogress", "open\n"), "status")).toEqual([]);
+    const values = ["", "  ", null, 2.5, NaN, Infinity, 2 ** 53, ["open"], [2], { a: "b" }, "In\nprogress", "open\n"];
+    expect(labelsInNotes(status(...values), "status")).toEqual([]);
   });
 
   it("matches the property name in any letter case, like the pills do", () => {
-    expect(labelsInNotes(vault(undefined, { Status: "a" }, { STATUS: "b" }, { stat: "c" }), "status")).toEqual(["a", "b"]);
+    const app = vault(undefined, { Status: "a" }, { STATUS: "b" }, { stat: "c" });
+    expect(labelsInNotes(app, "status")).toEqual(["a", "b"]);
+    expect(labelsInNotes(app, "sTATUS")).toEqual(["a", "b"]);
   });
 
   it("keeps every value, however many there are", () => {

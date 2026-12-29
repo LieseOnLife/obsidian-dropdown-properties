@@ -287,6 +287,28 @@ describe("a true or false value", () => {
   });
 });
 
+describe("picking an option", () => {
+  it.each<[string, unknown]>([
+    ["2", 2],
+    ["0", 0],
+    ["-1", -1],
+    ["true", "true"],
+    ["false", "false"],
+    ["007", "007"],
+    ["-0", "-0"],
+    ["1e3", "1e3"],
+    ["2.5", "2.5"],
+    [" 2", " 2"],
+    ["9007199254740993", "9007199254740993"],
+  ])("labelled %j writes %j", (label, written) => {
+    const { pillEl, onChange, open } = renderValue("open", { name: "score", options: [{ label, color: "#ad1457" }] });
+    open().pick(`[${label}]`);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(written);
+    expect(pillEl.dataset.dropdownKind).toBe("option");
+    expect(open().items[0]).toMatchObject({ checked: true });
+  });
+});
+
 describe("configured properties", () => {
   it("get pills whatever the case of the key; other keys and calls without a value stay native", () => {
     const { app, manager, typeOf } = appWith(results());

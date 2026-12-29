@@ -153,6 +153,7 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
           return screen.focused;
         },
       },
+      contains: (el: FakeElement | null) => el !== null && screen.elements.includes(el),
       querySelector: (selector: string) => screen.elements.find((el) => selector === `[aria-label="${el.attributes["aria-label"]}"]`) ?? null,
     });
     constructor(readonly app: unknown) {}
@@ -295,9 +296,8 @@ describe("properties", () => {
 
     enter("Name of property 1", "area");
     expect(errors()).toEqual([]);
-    // The property just added was renamed too, so saving waits for its rows to be filled again.
-    vi.runAllTimers();
     expect(names()).toEqual(["area", "PRIORITY"]);
+    vi.runAllTimers();
     vi.useRealTimers();
   });
 
@@ -316,7 +316,7 @@ describe("a new property", () => {
   };
   beforeEach(() => {
     vi.useFakeTimers();
-    notes = [{ status: "open", stage: "beta" }, { status: "done", stage: "alpha" }, { status: "open", stage: 3 }];
+    notes = [{ status: "open", stage: "beta" }, { status: "done", stage: "alpha" }, { status: "open", stage: ["gamma"] }];
     click("Add property");
   });
   afterEach(() => {
@@ -329,11 +329,9 @@ describe("a new property", () => {
     expect(pillColors().slice(6)).toEqual(["#880e4f", "#fa206c", "#ffbad2"]);
   });
 
-  it("takes the values of each new name, saved once, in the sequence picked for it", () => {
+  it("takes the values of each new name, in the sequence picked for it", () => {
     enter("Color sequence of property 2", "dusty-rose");
-    saves = 0;
     rename("stage");
-    expect(saves).toBe(1);
     expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
     expect(colors(1)).toEqual(["#6e2c46", "#c67389", "#f5ccd8"]);
 
@@ -377,6 +375,23 @@ describe("a new property", () => {
     expect([labels(1)?.[0], colors(1)?.[0]]).toContain(value);
   });
 
+  it.each([
+    ["label", "Label of option 1 of property 2"],
+    ["label of another property", "Label of option 1 of property 1"],
+  ])("doesn't save a %s that is still being typed when the rows would be filled", (_what, field) => {
+    const before = control(field).value;
+    enter("Name of property 2", "stage");
+    type(field, "half");
+    vi.runAllTimers();
+    // Typing the old label back gives no change event when the field is left.
+    type(field, before);
+    expect(names()).toEqual(["priority", "stage"]);
+    expect([labels(0)?.[0], labels(1)?.[0]]).toEqual(["0 - top", "done"]);
+    // The next save still brings the new name's values.
+    click("Add option to property 1");
+    expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
+  });
+
   it.each<[string, () => void]>([
     ["renamed", () => enter("Label of option 1 of property 2", "finished")],
     ["recolored", () => enter("Color of option 1 of property 2", "#00ff00")],
@@ -393,6 +408,28 @@ describe("a new property", () => {
     rename("stage");
     rename("elsewhere");
     expect(host.settings.properties[1]).toEqual({ name: "elsewhere", options: kept });
+  });
+
+  it.each([
+    ["Add option to property 2", ["alpha", "beta", "Option 3", "New option"]],
+    ["Delete option 1 of property 2", ["alpha", "beta", "Option 3"]],
+    ["Move option 1 of property 2 down", ["alpha", "beta", "Option 3"]],
+    ["Delete option 1 of property 1", ["alpha", "beta", "Option 3"]],
+  ])("takes the values of a name only just left when %j is pressed", (button, expected) => {
+    enter("Name of property 2", "stage");
+    click(button);
+    vi.runAllTimers();
+    expect(labels(1)).toEqual(expected);
+    expect(control("Label of option 1 of property 2").value).toBe("alpha");
+    expect(labels(0)).toHaveLength(button.endsWith("property 1") ? 5 : 6);
+  });
+
+  it("leaves the options of a property that isn't new alone when it's renamed", () => {
+    const kept = labels(0);
+    enter("Name of property 1", "stage");
+    vi.runAllTimers();
+    expect(names()).toEqual(["stage", "status"]);
+    expect(labels(0)).toEqual(kept);
   });
 
   it("keeps its options when it's renamed after Settings was closed", async () => {
