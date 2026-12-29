@@ -337,6 +337,7 @@ class DropdownPill implements RenderedWidget {
   /**
    * Obsidian doesn't redraw a Properties row that has focus when sync, another pane or another note in the
    * same tab changes its value, but the row knows the new one. Without it, a toggle would undo that change.
+   * A Bases table redraws its cells even with focus, so a pill there always has the current value.
    */
   private readRow(): void {
     this.host.app.workspace.iterateAllLeaves(({ view }) => {
