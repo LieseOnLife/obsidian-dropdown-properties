@@ -59,6 +59,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   private stale = false;
   /** Whether the field in use holds an edit that no `change` event has reported yet. */
   private typing = false;
+  /** Whether a button is held down. Replacing it before it's released would lose its click. */
+  private pressing = false;
   private addPropertyEl: HTMLButtonElement | null = null;
   /** The name and labels that properties added to this draft were last filled with. */
   private readonly filled = new WeakMap<DropdownProperty, { name: string; labels: string }>();
@@ -72,6 +74,9 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     super(app, host);
     this.loadDraft();
     this.containerEl.addEventListener("input", () => (this.typing = true));
+    this.containerEl.addEventListener("pointerdown", ({ target }) => {
+      if ((target as Element).closest("button")) this.holdRedraw();
+    });
     // Undoing an unsaved edit by hand can leave the rows outdated without anything being saved.
     this.containerEl.addEventListener("focusout", () => {
       this.typing = false;
@@ -99,6 +104,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     if (this.outdated) this.loadDraft();
     this.stale = false;
     this.typing = false;
+    this.pressing = false;
     this.rows = this.draft.map((property, p) => {
       const rows = this.rows[p] ?? { options: [] };
       rows.options.length = property.options.length;
@@ -450,6 +456,21 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     this.showRefilled();
   }
 
+  /** Keeps a pressed button on screen until it's released, here or anywhere else. */
+  private holdRedraw(): void {
+    const { ownerDocument } = this.containerEl;
+    this.pressing = true;
+    const release = (): void => {
+      ownerDocument.removeEventListener("pointerup", release);
+      ownerDocument.removeEventListener("pointercancel", release);
+      this.pressing = false;
+      // Waits for a timer, so the click comes first.
+      this.showRefilled();
+    };
+    ownerDocument.addEventListener("pointerup", release);
+    ownerDocument.addEventListener("pointercancel", release);
+  }
+
   /**
    * Shows the options that a rename brought, once focus has reached the next control and can be kept there.
    * While something is being typed, that waits until its field is left: a redrawn field wouldn't report the edit.
@@ -457,7 +478,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   private showRefilled(): void {
     if (!this.stale) return;
     setTimeout(() => {
-      if (this.stale && !this.typing) this.updateInPlace();
+      if (this.stale && !this.typing && !this.pressing) this.updateInPlace();
     });
   }
 }

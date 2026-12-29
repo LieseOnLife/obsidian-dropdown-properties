@@ -148,11 +148,11 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
   }
   class FakeTab {
     readonly containerEl = Object.assign(new FakeElement(), {
-      ownerDocument: {
+      ownerDocument: new (class extends EventTarget {
         get activeElement() {
           return screen.focused;
-        },
-      },
+        }
+      })(),
       contains: (el: FakeElement | null) => el !== null && screen.elements.includes(el),
       querySelector: (selector: string) => screen.elements.find((el) => selector === `[aria-label="${el.attributes["aria-label"]}"]`) ?? null,
     });
@@ -195,6 +195,17 @@ function control(label: string): (typeof screen.elements)[number] {
 function click(label: string): void {
   expect(control(label).disabled).toBe(false);
   control(label).dispatchEvent(new Event("click"));
+}
+/** Holds a button down, and returns what releasing it does: a button that was replaced meanwhile gets no click. */
+function hold(label: string): () => void {
+  const held = control(label);
+  const down = new Event("pointerdown");
+  Object.defineProperty(down, "target", { value: { closest: () => held } });
+  tab.containerEl.dispatchEvent(down);
+  return () => {
+    tab.containerEl.ownerDocument.dispatchEvent(new Event("pointerup"));
+    if (screen.elements.includes(held)) held.dispatchEvent(new Event("click"));
+  };
 }
 /** Types without leaving the field: only `input` fires. */
 function type(label: string, value: string): void {
@@ -457,6 +468,27 @@ describe("a new property", () => {
     expect(labels(1)).toEqual(expected);
     expect(control("Label of option 1 of property 2").value).toBe("alpha");
     expect(labels(0)).toHaveLength(button.endsWith("property 1") ? 5 : 6);
+  });
+
+  it("doesn't lose the click of a button held down while the new options wait to be shown", () => {
+    enter("Name of property 2", "stage");
+    const release = hold("Add option to property 2");
+    vi.runAllTimers();
+    release();
+    vi.runAllTimers();
+    expect(labels(1)).toEqual(["alpha", "beta", "Option 3", "New option"]);
+    expect(screen.focused).toBe(control("Label of option 4 of property 2"));
+  });
+
+  it("shows the new options after a press that ends off its button", () => {
+    enter("Name of property 2", "stage");
+    hold("Add option to property 2");
+    vi.runAllTimers();
+    expect(control("Label of option 1 of property 2").value).toBe("done");
+    tab.containerEl.ownerDocument.dispatchEvent(new Event("pointercancel"));
+    vi.runAllTimers();
+    expect(control("Label of option 1 of property 2").value).toBe("alpha");
+    expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
   });
 
   it("leaves the options of a property that isn't new alone when it's renamed", () => {
