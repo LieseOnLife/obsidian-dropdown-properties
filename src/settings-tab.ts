@@ -9,7 +9,7 @@ import {
 } from "obsidian";
 import type DropdownPropertiesPlugin from "./main";
 import { labelsInNotes } from "./note-values";
-import { moveItem, newOption, optionProblem, propertyNameProblem, validateProperties, type DropdownProperty } from "./options";
+import { moveItem, newOption, optionProblem, propertyNameProblem, validateProperties, type DropdownOption, type DropdownProperty } from "./options";
 import { applySequence, matchingSequenceId, newProperty, PINK_SEQUENCES, starterOptions } from "./palettes";
 import { DEFAULT_SETTINGS } from "./settings";
 import { renderPill } from "./widget";
@@ -55,6 +55,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   /** The settings `draft` started from or was last saved as, as JSON. While `draft` equals it, there's nothing to save. */
   private synced = "";
   private rows: PropertyRows[] = [];
+  /** Whether a rename replaced options whose old rows are still on screen. */
+  private stale = false;
   private addPropertyEl: HTMLButtonElement | null = null;
   /** The name and labels that properties added to this draft were last filled with. */
   private readonly filled = new WeakMap<DropdownProperty, { name: string; labels: string }>();
@@ -68,7 +70,10 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     super(app, host);
     this.loadDraft();
     // Undoing an unsaved edit by hand can leave the rows outdated without anything being saved.
-    this.containerEl.addEventListener("focusout", () => this.settingsChanged());
+    this.containerEl.addEventListener("focusout", () => {
+      this.settingsChanged();
+      this.showRefilled();
+    });
   }
 
   private loadDraft(): void {
@@ -88,6 +93,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
 
   override getSettingDefinitions(): SettingDefinitionItem[] {
     if (this.outdated) this.loadDraft();
+    this.stale = false;
     this.rows = this.draft.map((property, p) => {
       const rows = this.rows[p] ?? { options: [] };
       rows.options.length = property.options.length;
@@ -139,7 +145,6 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
 
   /** Saves an edit that never got a change event, or drops an invalid draft. */
   override hide(): void {
-    this.fillRenamed();
     this.commit();
     this.loadDraft();
     // Obsidian renders the next opening from definitions made now. It calls hide() while this tab
@@ -257,6 +262,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
       labelEl = text.inputEl;
       labelEl.setAttribute("aria-label", `Label of ${position}`);
       text.setValue(option.label).onChange((label) => {
+        if (property.options[i] !== option) return;
         option.label = label;
         paintPill();
         for (const row of rows.options) row.showProblem();
@@ -266,6 +272,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     // ColorComponent only reports the final pick; the preview should follow while the picker is open.
     const colorEl = setting.controlEl.createEl("input", { type: "color", attr: { "aria-label": `Color of ${position}` } });
     colorEl.addEventListener("input", () => {
+      if (property.options[i] !== option) return;
       option.color = colorEl.value;
       // Colors picked by hand can match another sequence, so they don't show that this was edited.
       this.filled.delete(property);
@@ -277,9 +284,9 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     const row: OptionRow = {
       labelEl,
       buttons: {
-        up: this.addIconButton(setting, "lucide-arrow-up", `Move ${position} up`, i === 0, () => this.moveOption(p, i, -1)),
-        down: this.addIconButton(setting, "lucide-arrow-down", `Move ${position} down`, i === last, () => this.moveOption(p, i, 1)),
-        delete: this.addIconButton(setting, "lucide-trash-2", `Delete ${position}`, last === 0, () => this.deleteOption(p, i)),
+        up: this.addIconButton(setting, "lucide-arrow-up", `Move ${position} up`, i === 0, () => this.moveOption(p, option, -1)),
+        down: this.addIconButton(setting, "lucide-arrow-down", `Move ${position} down`, i === last, () => this.moveOption(p, option, 1)),
+        delete: this.addIconButton(setting, "lucide-trash-2", `Delete ${position}`, last === 0, () => this.deleteOption(p, option)),
       },
       paint: () => {
         colorEl.value = option.color;
@@ -323,8 +330,6 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   }
 
   private addOption(p: number): void {
-    // Pressed straight from the name field, the new name's options may not be here yet.
-    this.fillRenamed();
     const options = this.draft[p]?.options;
     if (!options) return;
     options.push(newOption(options));
@@ -334,17 +339,21 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     labelEl?.select();
   }
 
-  private deleteOption(p: number, i: number): void {
+  private deleteOption(p: number, option: DropdownOption): void {
     const options = this.draft[p]?.options;
-    if (!options || options.length <= 1 || this.showRefilled(p)) return;
+    if (!options || options.length <= 1) return;
+    const i = options.indexOf(option);
+    if (i < 0) return this.updateInPlace();
     options.splice(i, 1);
     this.redraw();
     this.rows[p]?.options[Math.min(i, options.length - 1)]?.labelEl.focus();
   }
 
-  private moveOption(p: number, i: number, offset: -1 | 1): void {
+  private moveOption(p: number, option: DropdownOption, offset: -1 | 1): void {
     const property = this.draft[p];
-    if (!property || this.showRefilled(p)) return;
+    if (!property) return;
+    const i = property.options.indexOf(option);
+    if (i < 0) return this.updateInPlace();
     property.options = moveItem(property.options, i, i + offset);
     this.redraw();
     // Follow the option, so pressing again keeps moving it. At an end that button is disabled.
@@ -395,64 +404,54 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
 
   /** Saves the draft if it's valid, then redraws the rows from it. */
   private redraw(): void {
-    this.fillRenamed();
     this.commit();
     this.update();
   }
 
-  /** Saves the draft if it's valid. */
+  /** Redraws the rows with focus on the same control. */
+  private updateInPlace(): void {
+    const { activeElement } = this.containerEl.ownerDocument;
+    const label = this.containerEl.contains(activeElement) ? activeElement?.getAttribute("aria-label") : null;
+    this.update();
+    if (label) this.containerEl.querySelector<HTMLElement>(`[aria-label="${label}"]`)?.focus();
+  }
+
+  /** Saves the draft if it's valid, with the values of each new name. */
   private commit(): void {
     if (JSON.stringify(this.draft) === this.synced || validateProperties(this.draft) !== null) return;
+    for (const property of this.draft) this.refill(property);
     this.synced = JSON.stringify(this.draft);
     void this.host.applySettings({ properties: this.draft });
   }
 
-  /** Refills renamed new properties in a valid draft. Returns whether that replaced any options, which leaves their rows outdated. */
-  private fillRenamed(): boolean {
-    return validateProperties(this.draft) === null && this.draft.filter((property) => this.refill(property)).length > 0;
-  }
-
-  /**
-   * For a button on one option, pressed straight from the name field: if the new name brings other options, shows
-   * those instead, because the option it was pressed for is gone. Returns whether it did.
-   */
-  private showRefilled(p: number): boolean {
-    const options = this.draft[p]?.options;
-    this.fillRenamed();
-    if (this.draft[p]?.options === options) return false;
-    this.redraw();
-    return true;
-  }
-
   /** Gives a renamed new property the values of its new name, unless its options were edited since it was filled. */
-  private refill(property: DropdownProperty): boolean {
+  private refill(property: DropdownProperty): void {
     const filled = this.filled.get(property);
-    if (!filled || filled.name === property.name) return false;
+    if (!filled || filled.name === property.name) return;
     const sequenceId = matchingSequenceId(property.options);
     if (sequenceId === null || labelsOf(property) !== filled.labels) {
       this.filled.delete(property);
-      return false;
+      return;
     }
     property.options = starterOptions(labelsInNotes(this.app, property.name), sequenceId);
     this.filled.set(property, { name: property.name, labels: labelsOf(property) });
-    return true;
+    this.stale = true;
+  }
+
+  /** Saves when a field is left. */
+  private commitField(): void {
+    this.commit();
+    this.showRefilled();
   }
 
   /**
-   * Saves when a field is left. Filling a renamed property redraws its rows, so that waits until focus has reached
-   * the next control and can be kept there. If something is being typed by then, it waits until that field is left:
-   * saving or redrawing now would save half an edit.
+   * Shows the options that a rename brought, once focus has reached the next control and can be kept there.
+   * While something is being typed, that waits until its field is left: a redrawn field wouldn't report the edit.
    */
-  private commitField(): void {
-    this.commit();
-    if (!this.draft.some((property) => (this.filled.get(property)?.name ?? property.name) !== property.name)) return;
+  private showRefilled(): void {
+    if (!this.stale) return;
     setTimeout(() => {
-      if (JSON.stringify(this.draft) !== this.synced || !this.fillRenamed()) return;
-      this.commit();
-      const { activeElement } = this.containerEl.ownerDocument;
-      const label = this.containerEl.contains(activeElement) ? activeElement?.getAttribute("aria-label") : null;
-      this.update();
-      if (label) this.containerEl.querySelector<HTMLElement>(`[aria-label="${label}"]`)?.focus();
+      if (this.stale && JSON.stringify(this.draft) === this.synced) this.updateInPlace();
     });
   }
 }

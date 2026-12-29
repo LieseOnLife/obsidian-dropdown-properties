@@ -353,8 +353,8 @@ describe("a new property", () => {
     ["still being typed", () => type("Name of property 2", "stage")],
     ["only just left", () => enter("Name of property 2", "stage")],
   ])("takes the values of a name %s when Settings closes, saved once", (_what, edit) => {
-    edit();
     saves = 0;
+    edit();
     tab.hide();
     vi.runAllTimers();
     expect(saves).toBe(1);
@@ -364,32 +364,49 @@ describe("a new property", () => {
   it.each<[string, string, string]>([
     ["label", "Label of option 1 of property 2", "finished"],
     ["color", "Color of option 1 of property 2", "#00ff00"],
-  ])("keeps a %s typed right after the name is left, before the rows are redrawn", (_what, field, value) => {
+  ])("ignores a %s typed into a replaced option, and still fills the next name", (_what, field, value) => {
     enter("Name of property 2", "stage");
-    type(field, value);
-    vi.runAllTimers();
     enter(field, value);
-    expect(names()).toEqual(["priority", "stage"]);
-    expect(labels(1)?.slice(1)).toEqual(["open", "Option 3"]);
-    expect(control(field).value).toBe(value);
-    expect([labels(1)?.[0], colors(1)?.[0]]).toContain(value);
+    vi.runAllTimers();
+    expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
+    expect(colors(1)).toEqual(["#880e4f", "#fa206c", "#ffbad2"]);
+    expect(control(field).value).toBe(field.startsWith("Label") ? "alpha" : "#880e4f");
+    rename("status");
+    expect(labels(1)).toEqual(["done", "open", "Option 3"]);
   });
 
-  it.each([
-    ["label", "Label of option 1 of property 2"],
-    ["label of another property", "Label of option 1 of property 1"],
-  ])("doesn't save a %s that is still being typed when the rows would be filled", (_what, field) => {
-    const before = control(field).value;
+  it("neither saves nor redraws a label that is still being typed when a rename brings other options", () => {
+    const field = "Label of option 1 of property 1";
     enter("Name of property 2", "stage");
     type(field, "half");
+    const typedIn = control(field);
     vi.runAllTimers();
+    expect(control(field)).toBe(typedIn);
+    expect([labels(0)?.[0], labels(1)]).toEqual(["0 - top", ["alpha", "beta", "Option 3"]]);
     // Typing the old label back gives no change event when the field is left.
-    type(field, before);
+    type(field, "0 - top");
+    tab.containerEl.dispatchEvent(new Event("focusout"));
+    vi.runAllTimers();
+    expect(control("Label of option 1 of property 2").value).toBe("alpha");
+  });
+
+  it("keeps the values of the new name when Settings closes with an invalid label", async () => {
+    enter("Name of property 2", "stage");
+    type("Label of option 1 of property 1", "");
+    tab.hide();
+    await Promise.resolve();
     expect(names()).toEqual(["priority", "stage"]);
-    expect([labels(0)?.[0], labels(1)?.[0]]).toEqual(["0 - top", "done"]);
-    // The next save still brings the new name's values.
-    click("Add option to property 1");
     expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
+    expect(control("Label of option 1 of property 2").value).toBe("alpha");
+  });
+
+  it("keeps focus on a delete button pressed for a replaced option", () => {
+    enter("Name of property 2", "stage");
+    control("Delete option 1 of property 2").focus();
+    click("Delete option 1 of property 2");
+    expect(screen.focused).toBe(control("Delete option 1 of property 2"));
+    click("Delete option 1 of property 2");
+    expect(labels(1)).toEqual(["beta", "Option 3"]);
   });
 
   it.each<[string, () => void]>([
