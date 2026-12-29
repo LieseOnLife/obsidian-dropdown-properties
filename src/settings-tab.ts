@@ -269,6 +269,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
         // Rows of replaced options are redrawn instead.
         if (!this.stale) for (const row of rows.options) row.showProblem();
         this.commitField();
+        // Switching back can undo the only unsaved edit, and the switch keeps focus.
+        if (this.outdated) this.updateInPlace();
       });
     });
   }

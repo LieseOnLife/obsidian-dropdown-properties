@@ -334,7 +334,7 @@ class DropdownPill implements RenderedWidget {
   private readRow(): void {
     this.host.app.workspace.iterateAllLeaves(({ view }) => {
       const row = (view as NoteView).metadataEditor?.rendered?.find(({ valueEl }) => valueEl === this.containerEl);
-      if (row && row.entry.value !== this.value) this.setValue(row.entry.value);
+      if (row && JSON.stringify(row.entry.value) !== JSON.stringify(this.value)) this.setValue(row.entry.value);
     });
   }
 
@@ -359,6 +359,7 @@ class DropdownPill implements RenderedWidget {
     // The Properties panel's onChange writes to whichever file the leaf shows now, so a menu left
     // open across a file switch, a new value or a settings change must not write.
     const write = (value: unknown, allowed: (property: DropdownProperty) => boolean): void => {
+      this.readRow();
       if (token !== this.menuToken || !this.installed() || !this.connected) return;
       const { property } = this;
       if (!property || !allowed(property)) return;

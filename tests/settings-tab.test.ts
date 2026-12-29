@@ -62,6 +62,7 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
     pills: [] as FakeElement[],
     names: [] as string[],
     errors: new Map<object, string>(),
+    toggles: new Set<object>(),
     focused: null as FakeElement | null,
     selected: null as FakeElement | null,
     modal: null as FakeModal | null,
@@ -121,6 +122,9 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
   class FakeToggle {
     /** Takes focus and clicks. Its checkbox can't be focused in Obsidian. */
     readonly toggleEl = new FakeElement().createEl("label", {});
+    constructor() {
+      screen.toggles.add(this.toggleEl);
+    }
     setValue(value: boolean): this {
       this.toggleEl.value = String(value);
       return this;
@@ -233,7 +237,8 @@ function hold(label: string, pointer = {}): () => void {
 /** The pointer goes down on a button, or on empty space. */
 function press(buttonEl: object | null, pointer = {}): void {
   const down = Object.assign(new Event("capture pointerdown"), { button: 0, isPrimary: true }, pointer);
-  Object.defineProperty(down, "target", { value: { closest: () => buttonEl } });
+  const own = buttonEl && screen.toggles.has(buttonEl) ? ".checkbox-container" : "button";
+  Object.defineProperty(down, "target", { value: { closest: (selector: string) => (selector.split(", ").includes(own) ? buttonEl : null) } });
   tab.containerEl.dispatchEvent(down);
 }
 /** The click that ends a tap: it passes through the tab to the control. A key press clicks with a detail of 0. */
@@ -679,6 +684,22 @@ describe("Allow multiple values", () => {
     kept?.forEach((label, i) => enter(`Label of option ${i + 1} of property 2`, label.replace(/^\[|\]$/g, "")));
     expect(errors()).toEqual([]);
     expect(property()?.multi).toBe(true);
+  });
+
+  it("shows newer settings once switching back undoes the only unsaved edit, and keeps focus", () => {
+    enter("Label of option 1 of property 1", "[a, b]");
+    const FIRST = "Allow multiple values for property 1";
+    click(FIRST);
+    expect(errors()).not.toEqual([]);
+    const newer = structuredClone(host.settings);
+    newer.properties[1]!.options[0]!.label = "newer";
+    host.settings = newer;
+    tab.settingsChanged();
+    expect(control("Label of option 1 of property 2").value).not.toBe("newer");
+    control(FIRST).focus();
+    click(FIRST);
+    expect(control("Label of option 1 of property 2").value).toBe("newer");
+    expect(screen.focused).toBe(control(FIRST));
   });
 
   it("leaves the options of a property that isn't new alone", () => {

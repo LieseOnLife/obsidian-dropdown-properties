@@ -412,6 +412,20 @@ describe("a property with multiple values", () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith(["eng", "ops", "design"]);
   });
 
+  it("writes nothing when the note changes while the menu is open, and shows the new list", () => {
+    const app = appWith(results());
+    install(app.app, teams);
+    const el = new FakeElement();
+    const { pillEl, onChange, open } = renderInto(el, app, ["eng"], "teams");
+    const row = { valueEl: el, entry: { value: ["eng"] } };
+    app.rows.push(row);
+    const menu = open();
+    row.entry = { value: ["eng", "ops"] };
+    menu.pick("[design]");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(shown(pillEl)).toEqual(["option eng", "unknown ops"]);
+  });
+
   it("writes null when the last option is turned off", () => {
     const { onChange, open } = renderValue(["eng"], teams);
     open().pick("[eng]");
