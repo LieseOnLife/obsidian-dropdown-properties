@@ -115,7 +115,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
         name: "Reset to defaults",
         desc:
           "Brings back priority with its six pink options and discards every other property." +
-          (this.beforeReset ? " Undo reset replaces what's here now with what you had before. It's available until Obsidian restarts." : ""),
+          (this.beforeReset ? " Undo reset replaces what's here now with what you had before. It's available until Obsidian or this plugin restarts." : ""),
         render: (setting) => {
           if (this.beforeReset) setting.addButton((button) => button.setButtonText("Undo reset").onClick(() => this.undoReset()));
           setting.addButton((button) =>
@@ -344,7 +344,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     modal.setTitle("Reset to defaults?");
     modal.setContent(
       "Your properties, with their labels, colors and order, are replaced by priority and its six pink options. " +
-        "Your notes don't change. You can undo this until Obsidian restarts.",
+        "Your notes don't change. You can undo this until Obsidian or this plugin restarts.",
     );
     modal
       .addButton((button) =>
