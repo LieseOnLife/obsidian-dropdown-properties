@@ -57,6 +57,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   private rows: PropertyRows[] = [];
   /** Whether a rename replaced options whose old rows are still on screen. */
   private stale = false;
+  /** Whether the field in use holds an edit that no `change` event has reported yet. */
+  private typing = false;
   private addPropertyEl: HTMLButtonElement | null = null;
   /** The name and labels that properties added to this draft were last filled with. */
   private readonly filled = new WeakMap<DropdownProperty, { name: string; labels: string }>();
@@ -69,8 +71,10 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   ) {
     super(app, host);
     this.loadDraft();
+    this.containerEl.addEventListener("input", () => (this.typing = true));
     // Undoing an unsaved edit by hand can leave the rows outdated without anything being saved.
     this.containerEl.addEventListener("focusout", () => {
+      this.typing = false;
       this.settingsChanged();
       this.showRefilled();
     });
@@ -94,6 +98,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   override getSettingDefinitions(): SettingDefinitionItem[] {
     if (this.outdated) this.loadDraft();
     this.stale = false;
+    this.typing = false;
     this.rows = this.draft.map((property, p) => {
       const rows = this.rows[p] ?? { options: [] };
       rows.options.length = property.options.length;
@@ -262,7 +267,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
       labelEl = text.inputEl;
       labelEl.setAttribute("aria-label", `Label of ${position}`);
       text.setValue(option.label).onChange((label) => {
-        if (property.options[i] !== option) return;
+        if (property.options[i] !== option) return this.updateInPlace();
         option.label = label;
         paintPill();
         for (const row of rows.options) row.showProblem();
@@ -272,7 +277,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     // ColorComponent only reports the final pick; the preview should follow while the picker is open.
     const colorEl = setting.controlEl.createEl("input", { type: "color", attr: { "aria-label": `Color of ${position}` } });
     colorEl.addEventListener("input", () => {
-      if (property.options[i] !== option) return;
+      if (property.options[i] !== option) return this.updateInPlace();
       option.color = colorEl.value;
       // Colors picked by hand can match another sequence, so they don't show that this was edited.
       this.filled.delete(property);
@@ -440,6 +445,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
 
   /** Saves when a field is left. */
   private commitField(): void {
+    this.typing = false;
     this.commit();
     this.showRefilled();
   }
@@ -451,7 +457,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   private showRefilled(): void {
     if (!this.stale) return;
     setTimeout(() => {
-      if (this.stale && JSON.stringify(this.draft) === this.synced) this.updateInPlace();
+      if (this.stale && !this.typing) this.updateInPlace();
     });
   }
 }

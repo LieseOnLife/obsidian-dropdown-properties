@@ -200,6 +200,8 @@ function click(label: string): void {
 function type(label: string, value: string): void {
   control(label).value = value;
   control(label).dispatchEvent(new Event("input"));
+  // The stand-ins don't bubble events.
+  tab.containerEl.dispatchEvent(new Event("input"));
 }
 /** Types or picks a value and leaves the control. */
 function enter(label: string, value: string): void {
@@ -364,13 +366,15 @@ describe("a new property", () => {
   it.each<[string, string, string]>([
     ["label", "Label of option 1 of property 2", "finished"],
     ["color", "Color of option 1 of property 2", "#00ff00"],
-  ])("ignores a %s typed into a replaced option, and still fills the next name", (_what, field, value) => {
+  ])("shows the new options at once when a %s is typed into a replaced one, and still fills the next name", (_what, field, value) => {
     enter("Name of property 2", "stage");
-    enter(field, value);
+    control(field).focus();
+    type(field, value);
+    expect(control(field).value).toBe(field.startsWith("Label") ? "alpha" : "#880e4f");
+    expect(screen.focused).toBe(control(field));
     vi.runAllTimers();
     expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
     expect(colors(1)).toEqual(["#880e4f", "#fa206c", "#ffbad2"]);
-    expect(control(field).value).toBe(field.startsWith("Label") ? "alpha" : "#880e4f");
     rename("status");
     expect(labels(1)).toEqual(["done", "open", "Option 3"]);
   });
@@ -388,6 +392,20 @@ describe("a new property", () => {
     tab.containerEl.dispatchEvent(new Event("focusout"));
     vi.runAllTimers();
     expect(control("Label of option 1 of property 2").value).toBe("alpha");
+  });
+
+  it("shows the new options once a label is left blank, which stays unsaved with its error", () => {
+    const field = "Label of option 1 of property 1";
+    enter("Name of property 2", "stage");
+    type(field, "");
+    vi.runAllTimers();
+    expect(control("Label of option 1 of property 2").value).toBe("done");
+    control(field).dispatchEvent(new Event("change"));
+    tab.containerEl.dispatchEvent(new Event("focusout"));
+    vi.runAllTimers();
+    expect(control("Label of option 1 of property 2").value).toBe("alpha");
+    expect([control(field).value, errors()]).toEqual(["", ["Enter a label."]]);
+    expect(labels(0)?.[0]).toBe("0 - top");
   });
 
   it("keeps the values of the new name when Settings closes with an invalid label", async () => {
