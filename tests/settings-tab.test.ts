@@ -144,6 +144,7 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
     render?: (setting: FakeSetting) => void;
   }
   class FakeTab {
+    readonly containerEl = new FakeElement();
     update(): void {
       const definitions = (this as unknown as { getSettingDefinitions(): Definition[] }).getSettingDefinitions();
       Object.assign(screen, { elements: [], pills: [], names: [], errors: new Map(), focused: null, selected: null });
@@ -193,6 +194,11 @@ function enter(label: string, value: string): void {
   type(label, value);
   control(label).dispatchEvent(new Event("change"));
 }
+function reset(): void {
+  click("Reset to defaults");
+  screen.modal?.confirm.buttonEl.dispatchEvent(new Event("click"));
+}
+const canUndoReset = () => screen.elements.some(({ text }) => text === "Undo reset");
 const pillColors = () => screen.pills.map((pill) => pill.styles["--dropdown-bg"]);
 const errors = () => [...screen.errors.values()];
 const option = (label: string, color: string) => ({ label, color });
@@ -277,6 +283,75 @@ describe("properties", () => {
     enter("Name of property 1", name);
     expect(errors()).toHaveLength(1);
     expect(saves).toBe(0);
+  });
+});
+
+describe("undo reset", () => {
+  const custom: DropdownPropertiesSettings = {
+    properties: [
+      { name: "stage", options: [option("Now", "#00ff00"), option("Later", "#111111")] },
+      { name: "area", options: [option("A", "#222222")] },
+    ],
+  };
+  beforeEach(() => open(custom));
+
+  it("is offered only after a confirmed reset, and brings back every property once", () => {
+    expect(canUndoReset()).toBe(false);
+    click("Reset to defaults");
+    tab.update();
+    expect(canUndoReset()).toBe(false);
+    expect(host.settings).toEqual(custom);
+
+    reset();
+    expect(host.settings).toEqual(DEFAULT_SETTINGS);
+    click("Undo reset");
+    expect(host.settings).toEqual(custom);
+    expect(pillColors()).toEqual(["#00ff00", "#111111", "#222222"]);
+    expect(screen.focused).toBe(control("Name of property 1"));
+    expect(canUndoReset()).toBe(false);
+  });
+
+  it("survives closing Settings, later edits and a second reset of the defaults", async () => {
+    reset();
+    tab.hide();
+    await Promise.resolve();
+    reset();
+    enter("Name of property 1", "urgency");
+    click("Undo reset");
+    expect(host.settings).toEqual(custom);
+  });
+
+  it("goes back to the latest reset that discarded something", () => {
+    reset();
+    enter("Name of property 1", "urgency");
+    reset();
+    click("Undo reset");
+    expect(names()).toEqual(["urgency"]);
+  });
+
+  it("brings back the last valid settings when the reset also dropped an invalid edit", () => {
+    enter("Name of property 1", "");
+    reset();
+    click("Undo reset");
+    expect(host.settings).toEqual(custom);
+    expect(errors()).toEqual([]);
+  });
+
+  it("replaces an invalid edit made since, and brings back no properties too", () => {
+    open({ properties: [] });
+    reset();
+    enter("Name of property 1", "");
+    click("Undo reset");
+    expect(host.settings).toEqual({ properties: [] });
+    expect(screen.names[0]).toBe("No properties");
+    expect(screen.focused).toBe(control("Add property"));
+  });
+
+  it("replaces settings that something else changed since", () => {
+    reset();
+    host.settings = { properties: [] };
+    click("Undo reset");
+    expect(host.settings).toEqual(custom);
   });
 });
 
@@ -422,6 +497,18 @@ it("keeps unsaved edits when something else changes the settings", () => {
   expect(control("Name of property 1").value).toBe("");
   enter("Name of property 1", "stage");
   expect(names()).toEqual(["stage"]);
+});
+
+it("shows settings that something else changed once the unsaved edit is undone and its field left", () => {
+  type("Name of property 1", "");
+  void host.applySettings({ properties: [{ name: "priority", options: [option("Elsewhere", "#111111")] }] });
+  type("Name of property 1", "priority");
+  expect(control("Label of option 1 of property 1").value).toBe("0 - top");
+  tab.containerEl.dispatchEvent(new Event("focusout"));
+  expect(control("Label of option 1 of property 1").value).toBe("Elsewhere");
+
+  click("Add option to property 1");
+  expect(labels(0)).toEqual(["Elsewhere", "New option"]);
 });
 
 it("shows settings that something else changed when it redraws, unless there are unsaved edits", () => {

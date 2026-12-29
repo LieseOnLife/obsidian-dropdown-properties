@@ -53,6 +53,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   private synced = "";
   private rows: PropertyRows[] = [];
   private addPropertyEl: HTMLButtonElement | null = null;
+  /** The properties the last reset replaced, for "Undo reset". Kept only in memory. */
+  private beforeReset: DropdownProperty[] | null = null;
 
   constructor(
     app: App,
@@ -60,6 +62,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   ) {
     super(app, host);
     this.loadDraft();
+    // Undoing an unsaved edit by hand can leave the rows outdated without anything being saved.
+    this.containerEl.addEventListener("focusout", () => this.settingsChanged());
   }
 
   private loadDraft(): void {
@@ -109,8 +113,11 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
       },
       {
         name: "Reset to defaults",
-        desc: "Brings back priority with its six pink options and discards every other property.",
+        desc:
+          "Brings back priority with its six pink options and discards every other property." +
+          (this.beforeReset ? " Undo reset replaces what's here now with what you had before. It's available until Obsidian restarts." : ""),
         render: (setting) => {
+          if (this.beforeReset) setting.addButton((button) => button.setButtonText("Undo reset").onClick(() => this.undoReset()));
           setting.addButton((button) =>
             button
               .setButtonText("Reset to defaults")
@@ -336,7 +343,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     const modal = new ConfirmationModal(this.app);
     modal.setTitle("Reset to defaults?");
     modal.setContent(
-      "Your properties, with their labels, colors and order, are replaced by priority and its six pink options. Your notes don't change.",
+      "Your properties, with their labels, colors and order, are replaced by priority and its six pink options. " +
+        "Your notes don't change. You can undo this until Obsidian restarts.",
     );
     modal
       .addButton((button) =>
@@ -344,14 +352,30 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
           .setButtonText("Reset to defaults")
           .setDestructive()
           .onClick(() => {
-            // Something else may have changed the settings since the draft was loaded; reset replaces those too.
-            this.synced = JSON.stringify(this.host.settings.properties);
-            this.draft = structuredClone(DEFAULT_SETTINGS.properties);
-            this.redraw();
+            const { properties } = this.host.settings;
+            // Resetting the defaults again discards nothing, so the earlier reset can still be undone.
+            if (JSON.stringify(properties) !== JSON.stringify(DEFAULT_SETTINGS.properties)) this.beforeReset = structuredClone(properties);
+            this.replaceAll(structuredClone(DEFAULT_SETTINGS.properties));
           }),
       )
       .addCancelButton()
       .open();
+  }
+
+  private undoReset(): void {
+    const properties = this.beforeReset;
+    if (!properties) return;
+    this.beforeReset = null;
+    this.replaceAll(properties);
+    // The pressed button is gone, so show what came back.
+    (this.rows[0]?.nameEl ?? this.addPropertyEl)?.focus();
+  }
+
+  /** Replaces every property, including any that something else changed since the draft was loaded. */
+  private replaceAll(properties: DropdownProperty[]): void {
+    this.synced = JSON.stringify(this.host.settings.properties);
+    this.draft = properties;
+    this.redraw();
   }
 
   /** Saves the draft if it's valid, then redraws the rows from it. */
