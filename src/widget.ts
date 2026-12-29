@@ -222,6 +222,12 @@ export function renderPill(
   }
 }
 
+/** Whether two frontmatter values are the same. Nested lists and objects that were read separately count as different. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (!Array.isArray(a) || !Array.isArray(b)) return Object.is(a, b);
+  return a.length === b.length && a.every((item, i) => Object.is(item, b[i]));
+}
+
 /** Renders one pill per item into `el`, replacing its contents. `el` itself stays the button that opens the menu. */
 function renderPillList(el: HTMLElement, matches: readonly ItemMatch[], { name, options }: DropdownProperty): void {
   el.empty();
@@ -230,8 +236,8 @@ function renderPillList(el: HTMLElement, matches: readonly ItemMatch[], { name, 
   delete el.dataset.dropdownKind;
   el.style.removeProperty("--dropdown-bg");
   el.style.removeProperty("--dropdown-fg");
-  const items = matches.map((match) => (match.kind === "option" ? match.option.label : match.raw));
-  el.title = `${name}: ${describeRaw(items)}. Click to change.`;
+  const items = matches.map((match) => (match.kind === "option" ? match.option.label : describeRaw(match.raw)));
+  el.title = `${name}: ${items.join(", ")}. Click to change.`;
   for (const match of matches) {
     const itemEl = el.createSpan();
     renderPill(itemEl, match, name, options);
@@ -335,7 +341,7 @@ class DropdownPill implements RenderedWidget {
   private readRow(): void {
     this.host.app.workspace.iterateAllLeaves(({ view }) => {
       const row = (view as NoteView).metadataEditor?.rendered?.find(({ valueEl }) => valueEl === this.containerEl);
-      if (row && JSON.stringify(row.entry.value) !== JSON.stringify(this.value)) this.setValue(row.entry.value);
+      if (row && !sameValue(row.entry.value, this.value)) this.setValue(row.entry.value);
     });
   }
 

@@ -469,7 +469,9 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   private replaceAll(properties: DropdownProperty[]): void {
     this.synced = JSON.stringify(this.host.settings.properties);
     this.draft = properties;
-    this.redraw();
+    // The defaults and the settings from before a reset were both in use, even with labels that can't be saved now.
+    this.commit(true);
+    this.update();
   }
 
   /** Saves the draft if it's valid, then redraws the rows from it. */
@@ -487,11 +489,11 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   }
 
   /**
-   * Saves the draft if it's valid, with the values of each new name. The option buttons call it first,
+   * Saves the draft if it's valid or was in use before, with the values of each new name. The option buttons call it first,
    * because on a phone or tablet a tap can come before the field in use reports its change.
    */
-  private commit(): void {
-    if (JSON.stringify(this.draft) === this.synced || validateProperties(this.draft) !== null) return;
+  private commit(wasInUse = false): void {
+    if (JSON.stringify(this.draft) === this.synced || validateProperties(this.draft, wasInUse) !== null) return;
     for (const property of this.draft) this.refill(property);
     this.synced = JSON.stringify(this.draft);
     void this.host.applySettings({ properties: this.draft });

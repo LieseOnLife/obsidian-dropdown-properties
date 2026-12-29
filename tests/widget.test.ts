@@ -426,6 +426,40 @@ describe("a property with multiple values", () => {
     expect(shown(pillEl)).toEqual(["option eng", "unknown ops"]);
   });
 
+  it.each([
+    ["null became .nan", ["eng", null], ["eng", NaN]],
+    ["text became a number", ["eng", "2"], ["eng", 2]],
+  ])("writes nothing when %s while the menu is open", (_, before, after) => {
+    const app = appWith(results());
+    install(app.app, teams);
+    const el = new FakeElement();
+    const { onChange, open } = renderInto(el, app, before, "teams");
+    const row = { valueEl: el, entry: { value: before as unknown[] } };
+    app.rows.push(row);
+    const menu = open();
+    row.entry = { value: after };
+    menu.pick("[design]");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("opens and writes on a list that contains itself", () => {
+    const loop: unknown[] = ["eng"];
+    loop.push(loop);
+    const app = appWith(results());
+    install(app.app, teams);
+    const el = new FakeElement();
+    const { onChange, open } = renderInto(el, app, ["eng"], "teams");
+    app.rows.push({ valueEl: el, entry: { value: loop } });
+    open().pick("[design]");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(["eng", loop, "design"]);
+  });
+
+  it("names a long option in full in the list's tooltip", () => {
+    const label = "x".repeat(300);
+    const { pillEl } = renderValue([label, "ops"], { name: "teams", multi: true, options: [{ label, color: "#ad1457" }] });
+    expect(pillEl.title).toBe(`teams: ${label}, ops. Click to change.`);
+  });
+
   it("writes null when the last option is turned off", () => {
     const { onChange, open } = renderValue(["eng"], teams);
     open().pick("[eng]");

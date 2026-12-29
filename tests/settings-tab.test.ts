@@ -748,6 +748,15 @@ describe("undo reset", () => {
     expect(host.settings).toEqual(custom);
   });
 
+  it("brings back labels from an earlier version that can't be saved now", () => {
+    const earlier = { properties: [{ name: "teams", options: [option("[eng,product]", "#111111"), option("[eng, product]", "#222222")] }] };
+    open(earlier);
+    reset();
+    expect(names()).toEqual(["priority"]);
+    click("Undo reset");
+    expect(host.settings).toEqual(earlier);
+  });
+
   it("goes back to the latest reset that discarded something", () => {
     reset();
     enter("Name of property 1", "urgency");
