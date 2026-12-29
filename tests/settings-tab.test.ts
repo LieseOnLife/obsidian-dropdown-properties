@@ -28,6 +28,7 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
       this.text = text;
     }
     addClass(): void {}
+    removeClass(): void {}
     getAttribute(name: string): string | null {
       return this.attributes[name] ?? null;
     }
@@ -117,6 +118,22 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
       return this;
     }
   }
+  class FakeToggle {
+    /** Obsidian's checkbox, inside its toggle element. A click on it switches it. */
+    readonly input = new FakeElement().createEl("input", {});
+    readonly toggleEl = { querySelector: () => this.input };
+    setValue(value: boolean): this {
+      this.input.value = String(value);
+      return this;
+    }
+    onChange(callback: (value: boolean) => void): this {
+      this.input.addEventListener("click", () => {
+        this.setValue(this.input.value !== "true");
+        callback(this.input.value === "true");
+      });
+      return this;
+    }
+  }
   class FakeSetting {
     readonly nameEl = new FakeElement();
     readonly controlEl = new FakeElement();
@@ -133,6 +150,10 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
     }
     addButton(build: (button: FakeButton) => void): this {
       build(new FakeButton());
+      return this;
+    }
+    addToggle(build: (toggle: FakeToggle) => void): this {
+      build(new FakeToggle());
       return this;
     }
     setErrorMessage(message: string | null): this {
@@ -346,7 +367,7 @@ describe("a new property", () => {
   };
   beforeEach(() => {
     vi.useFakeTimers();
-    notes = [{ status: "open", stage: "beta" }, { status: "done", stage: "alpha" }, { status: "open", stage: ["gamma"] }];
+    notes = [{ status: "open", stage: "beta" }, { status: "done", stage: "alpha" }, { status: "open", stage: [["nested"]] }];
     click("Add property");
   });
   afterEach(() => {
@@ -591,6 +612,82 @@ describe("a new property", () => {
     await Promise.resolve();
     rename("stage");
     expect(labels(1)).toEqual(["done", "open", "Option 3"]);
+  });
+});
+
+describe("Allow multiple values", () => {
+  const TOGGLE = "Allow multiple values for property 2";
+  const property = () => host.settings.properties[1];
+  const flip = () => {
+    click(TOGGLE);
+    vi.runAllTimers();
+  };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    notes = [{ status: ["eng", "product"], stage: ["b", "a"] }, { status: ["product", "ops"], stage: "c" }, { status: "eng" }];
+    click("Add property");
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("fills a new property with whole lists while off, and with their items while on", () => {
+    expect(labels(1)?.sort()).toEqual(["[eng, product]", "[product, ops]", "eng"]);
+    expect(control(TOGGLE).value).toBe("false");
+
+    flip();
+    expect(property()?.multi).toBe(true);
+    expect(labels(1)).toEqual(["eng", "ops", "product"]);
+    expect(pillColors().slice(6)).toEqual(["#880e4f", "#fa206c", "#ffbad2"]);
+    expect(control("Label of option 2 of property 2").value).toBe("ops");
+    expect([control(TOGGLE).value, errors()]).toEqual(["true", []]);
+
+    flip();
+    expect(property()).not.toHaveProperty("multi");
+    expect(labels(1)?.sort()).toEqual(["[eng, product]", "[product, ops]", "eng"]);
+  });
+
+  it("stays on for the values of the next name", () => {
+    flip();
+    enter("Name of property 2", "stage");
+    vi.runAllTimers();
+    expect(labels(1)).toEqual(["a", "b", "c"]);
+  });
+
+  it("takes the click that leaves a changed name, though new options wait to be shown", () => {
+    press(control(TOGGLE));
+    enter("Name of property 2", "stage");
+    vi.runAllTimers();
+    tab.containerEl.win.dispatchEvent(new Event("pointerup"));
+    clickThrough(TOGGLE);
+    vi.runAllTimers();
+    expect(property()?.multi).toBe(true);
+    expect(labels(1)).toEqual(["a", "b", "c"]);
+  });
+
+  it("keeps edited options, and saves only once none is a whole list", () => {
+    enter("Label of option 3 of property 2", "design");
+    const kept = labels(1);
+    flip();
+    const listProblems = errors();
+    expect(listProblems.length).toBeGreaterThan(0);
+    expect(new Set(listProblems)).toEqual(new Set(["Add each item as its own option, without the brackets."]));
+    expect(property()).not.toHaveProperty("multi");
+
+    flip();
+    expect([errors(), labels(1)]).toEqual([[], kept]);
+    flip();
+    kept?.forEach((label, i) => enter(`Label of option ${i + 1} of property 2`, label.replace(/^\[|\]$/g, "")));
+    expect(errors()).toEqual([]);
+    expect(property()?.multi).toBe(true);
+  });
+
+  it("leaves the options of a property that isn't new alone", () => {
+    const kept = labels(0);
+    click("Allow multiple values for property 1");
+    vi.runAllTimers();
+    expect(host.settings.properties[0]?.multi).toBe(true);
+    expect(labels(0)).toEqual(kept);
   });
 });
 

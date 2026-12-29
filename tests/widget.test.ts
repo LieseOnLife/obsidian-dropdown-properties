@@ -147,6 +147,9 @@ class FakeElement extends EventTarget {
   addClass(name: string): void {
     this.classes.add(name);
   }
+  removeClass(name: string): void {
+    this.classes.delete(name);
+  }
   setText(text: string): void {
     this.text = text;
   }
@@ -309,6 +312,97 @@ describe("picking an option", () => {
   });
 });
 
+describe("an option that is a whole list", () => {
+  const teams: DropdownProperty = {
+    name: "teams",
+    options: [
+      { label: "[eng, product]", color: "#ad1457" },
+      { label: "eng", color: "#f8bbd0" },
+    ],
+  };
+
+  it("shows a note's list as one pill", () => {
+    const { pillEl, open } = renderValue(["eng", "product"], teams);
+    expect([...pillEl.classes]).toEqual(["dropdown-pill"]);
+    expect(pillEl.text).toBe("[eng, product]");
+    expect(pillEl.styles["--dropdown-bg"]).toBe("#ad1457");
+    expect(open().items.slice(0, 2)).toMatchObject([{ checked: true }, { checked: false }]);
+  });
+
+  it("writes the list when picked", () => {
+    const { pillEl, onChange, open } = renderValue("eng", teams);
+    open().pick("[[eng, product]]");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(["eng", "product"]);
+    expect(pillEl.dataset.dropdownKind).toBe("option");
+  });
+});
+
+describe("a property with multiple values", () => {
+  const teams: DropdownProperty = {
+    name: "teams",
+    multi: true,
+    options: [
+      { label: "eng", color: "#ad1457" },
+      { label: "product", color: "#f8bbd0" },
+      { label: "design", color: "#ec407a" },
+    ],
+  };
+  const shown = (el: FakeElement) => el.children.map(({ text, dataset }) => `${dataset.dropdownKind} ${text}`);
+  const checked = (menu: InstanceType<typeof FakeMenu>) => menu.items.map((item) => item !== "separator" && item.checked === true);
+
+  it("shows a pill for each item, with unmatched ones marked", () => {
+    const { pillEl } = renderValue(["product", "ops", "eng", ""], teams);
+    expect([...pillEl.classes]).toEqual(["dropdown-pill-list"]);
+    expect(pillEl.dataset).toEqual({});
+    expect(shown(pillEl)).toEqual(["option product", "unknown ops", "option eng", 'unknown ""']);
+    expect(pillEl.children.map(({ styles }) => styles["--dropdown-bg"])).toEqual(["#f8bbd0", undefined, "#ad1457", undefined]);
+    expect(pillEl.title).toBe("teams: product, ops, eng, . Click to change.");
+  });
+
+  it("switches between one empty pill and a list of pills, leaving nothing of the other", () => {
+    const { pill, pillEl, open } = renderValue(null, teams);
+    expect([[...pillEl.classes], pillEl.text]).toEqual([["dropdown-pill"], "Pick teams"]);
+    expect(open().shown).not.toContain("Clear");
+    pill.setValue("eng");
+    expect([[...pillEl.classes], pillEl.text, shown(pillEl)]).toEqual([["dropdown-pill-list"], "", ["option eng"]]);
+    pill.setValue([]);
+    expect([[...pillEl.classes], pillEl.text, shown(pillEl)]).toEqual([["dropdown-pill"], "Pick teams", []]);
+  });
+
+  it("checks every selected option, and turns options on and off while keeping unmatched items", () => {
+    const { pillEl, onChange, open } = renderValue(["ops", "eng"], teams);
+    let menu = open();
+    expect(menu.shown).toEqual(["[eng]", "[product]", "[design]", "---", "Clear"]);
+    expect(checked(menu)).toEqual([true, false, false, false, false]);
+
+    menu.pick("[design]");
+    expect(onChange).toHaveBeenLastCalledWith(["ops", "eng", "design"]);
+    menu = open();
+    expect(checked(menu)).toEqual([true, false, true, false, false]);
+    menu.pick("[eng]");
+    expect(onChange).toHaveBeenLastCalledWith(["ops", "design"]);
+    expect(shown(pillEl)).toEqual(["unknown ops", "option design"]);
+    open().pick("Clear");
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    expect(pillEl.dataset.dropdownKind).toBe("empty");
+  });
+
+  it("writes null when the last option is turned off", () => {
+    const { onChange, open } = renderValue(["eng"], teams);
+    open().pick("[eng]");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it("writes nothing from a menu that was open when the value changed", () => {
+    const { pill, onChange, open } = renderValue(["eng"], teams);
+    const menu = open();
+    pill.setValue(["product"]);
+    menu.pick("[design]");
+    menu.pick("Clear");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
 describe("configured properties", () => {
   it("get pills whatever the case of the key; other keys and calls without a value stay native", () => {
     const { app, manager, typeOf } = appWith(results());
@@ -337,7 +431,7 @@ describe("configured properties", () => {
 });
 
 describe("Clear", () => {
-  it.each([["an option", "2 - High"], ["unmatched text", "urgent"], ["false", false], ["0", 0], ["a list", ["2 - High"]], ["an empty list", []]])(
+  it.each([["an option", "2 - High"], ["unmatched text", "urgent"], ["false", false], ["0", 0], ["a list", ["2 - High"]]])(
     "empties %s",
     (_name, value) => {
       const { pillEl, onChange, open } = renderValue(value);
@@ -351,7 +445,7 @@ describe("Clear", () => {
     },
   );
 
-  it.each([undefined, null, ""])("isn't offered on %j", (value) => {
+  it.each([undefined, null, "", []])("isn't offered on %j", (value) => {
     expect(renderValue(value).open().shown).toEqual(DEFAULT_PRIORITY_OPTIONS.map(({ label }) => `[${label}]`));
   });
 
@@ -532,6 +626,24 @@ describe("applySettings", () => {
     menu.pick("[Clear]");
     expect(onChange).not.toHaveBeenCalled();
     expect(open().shown).toEqual(["[done]", "---", "Clear"]);
+  });
+
+  it("repaints open pills and closes their menu when a property starts or stops allowing multiple values", () => {
+    const { app, plugin } = pluginWith(status);
+    const { pillEl, onChange, open } = renderInto(new FakeElement(), app, ["open", "Clear"], "status");
+    expect(pillEl.dataset.dropdownKind).toBe("unknown");
+    const menu = open();
+
+    void plugin.applySettings({ properties: [{ ...status, multi: true }] });
+    expect(app.changedKeys()).toEqual([]);
+    expect(menu.open).toBe(false);
+    menu.pick("[open]");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(pillEl.children.map(({ text }) => text)).toEqual(["open", "Clear"]);
+
+    void plugin.applySettings({ properties: [status] });
+    expect([...pillEl.classes]).toEqual(["dropdown-pill"]);
+    expect([pillEl.text, pillEl.children]).toEqual(["open, Clear", []]);
   });
 
   it("keeps its own copy of the settings", () => {

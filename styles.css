@@ -15,6 +15,17 @@
   color: var(--dropdown-fg, var(--text-normal));
 }
 
+.dropdown-pill-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25em;
+  max-width: 100%;
+  box-sizing: border-box;
+  border-radius: 0.9em;
+  cursor: pointer;
+}
+
 .dropdown-pill-preview {
   cursor: default;
 }
@@ -29,7 +40,7 @@
   contain: inline-size;
 }
 
-.dropdown-pill:focus-visible {
+:is(.dropdown-pill, .dropdown-pill-list):focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 1px;
 }
@@ -48,15 +59,26 @@
   font-weight: var(--font-normal);
 }
 
-.metadata-property-value > .dropdown-pill {
+.metadata-property-value > :is(.dropdown-pill, .dropdown-pill-list) {
   margin: var(--size-2-1) var(--size-4-1);
   min-width: 0;
   max-width: calc(100% - 2 * var(--size-4-1));
 }
 
 /* Bases rows have a fixed height, so a long value ends in an ellipsis there instead of wrapping. */
-.bases-table-cell > .dropdown-pill {
+.bases-table-cell > .dropdown-pill,
+.bases-table-cell > .dropdown-pill-list > .dropdown-pill {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* One line there too: pills that don't fit are cut off at the edge, and the tooltip lists them all. */
+.bases-table-cell > .dropdown-pill-list {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.bases-table-cell > .dropdown-pill-list > .dropdown-pill {
+  flex-shrink: 0;
 }

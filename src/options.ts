@@ -8,6 +8,8 @@ export interface DropdownOption {
 export interface DropdownProperty {
   name: string;
   options: DropdownOption[];
+  /** When true, notes store a list of options, shown as side-by-side pills. */
+  multi?: boolean;
 }
 
 export const DEFAULT_PRIORITY_OPTIONS: readonly DropdownOption[] = [
@@ -19,10 +21,10 @@ export const DEFAULT_PRIORITY_OPTIONS: readonly DropdownOption[] = [
   { label: "5 - Lowest", color: "#f8bbd0" },
 ];
 
-export type OptionMatch =
-  | { kind: "option"; index: number; option: DropdownOption }
-  | { kind: "empty" }
-  | { kind: "unknown"; raw: unknown };
+/** How one value, or one item of a multi-select list, relates to the options. */
+export type ItemMatch = { kind: "option"; index: number; option: DropdownOption } | { kind: "unknown"; raw: unknown };
+
+export type OptionMatch = ItemMatch | { kind: "empty" };
 
 /** The label that stands for a frontmatter value: text, true/false and whole numbers have one, anything else doesn't. */
 export function labelOf(value: unknown): string | null {
@@ -35,16 +37,84 @@ export function valueOf(label: string): string | number {
   return Number.isSafeInteger(number) && String(number) === label ? number : label;
 }
 
-/**
- * Classifies a raw frontmatter value. Labels match exactly (no trimming or case folding),
- * so `2 - high` is unknown rather than coerced to `2 - High`. The number 2 matches only the label `2`.
- */
-export function matchOption(value: unknown, options: readonly DropdownOption[]): OptionMatch {
-  if (value === undefined || value === null || value === "") return { kind: "empty" };
-  const label = labelOf(value);
-  const index = options.findIndex((option) => option.label === label);
+/** True for `[…]`, which stands for a whole list. A single `[[wikilink]]` is ordinary text. */
+export function isListLabel(label: string): boolean {
+  return label.startsWith("[") && label.endsWith("]") && !/^\[\[[^[\]]+\]\]$/.test(label);
+}
+
+const listParts = (label: string): string[] => label.slice(1, -1).split(",").map((part) => part.trim());
+
+/** Why a `[…]` label doesn't describe a flat list, or null if it does or isn't a `[…]` label. */
+function presetListProblem(label: string): string | null {
+  if (!isListLabel(label)) return null;
+  const parts = listParts(label);
+  if (parts.join() === "") return "Enter at least one item inside […].";
+  if (parts.includes("")) return "Remove empty items inside […].";
+  if (parts.some((part) => /[[\]]/.test(part))) return "Nested brackets aren't supported inside […].";
+  if (parts.some((part) => /[\r\n]/.test(part))) return "Remove line breaks inside […].";
+  return null;
+}
+
+/** The list that a `[eng, 2]` label stands for, or null for any other label. */
+export function parsePresetList(label: string): (string | number)[] | null {
+  return isListLabel(label) && presetListProblem(label) === null ? listParts(label).map(valueOf) : null;
+}
+
+/** The `[eng, 2]` label that stands for a list, or null for any value that such a label can't describe. */
+export function formatPresetList(value: unknown): string | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const labels = value.map(labelOf);
+  const fits = labels.every((label) => label !== null && label !== "" && label === label.trim() && !/[,[\]\r\n]/.test(label));
+  return fits ? `[${labels.join(", ")}]` : null;
+}
+
+/** What picking an option writes for a property that holds one: the whole list for a `[…]` label, otherwise one value. */
+export function optionValue(label: string): string | number | (string | number)[] {
+  return parsePresetList(label) ?? valueOf(label);
+}
+
+/** The spelling that single-choice labels are compared in: `[a,b]` and `[a, b]` stand for the same list. */
+const singleChoiceKey = (label: string): string => formatPresetList(parsePresetList(label)) ?? label;
+
+/** Obsidian saves an empty list as an empty value, so both count as empty. */
+const isEmpty = (value: unknown): boolean =>
+  value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
+
+function matchLabel(value: unknown, label: string | null, labels: readonly string[], options: readonly DropdownOption[]): ItemMatch {
+  const index = label === null ? -1 : labels.indexOf(label);
   const option = options[index];
   return option ? { kind: "option", index, option } : { kind: "unknown", raw: value };
+}
+
+/**
+ * Classifies the raw frontmatter value of a property that holds one option. Labels match exactly (no trimming
+ * or case folding), so `2 - high` is unknown rather than coerced to `2 - High`. The number 2 matches only the
+ * label `2`. A list matches the `[…]` label with the same items in the same order; text that looks like one doesn't.
+ */
+export function matchOption(value: unknown, options: readonly DropdownOption[]): OptionMatch {
+  if (isEmpty(value)) return { kind: "empty" };
+  const scalar = labelOf(value);
+  const label = scalar !== null && isListLabel(scalar) ? null : (scalar ?? formatPresetList(value));
+  return matchLabel(value, label, options.map((option) => singleChoiceKey(option.label)), options);
+}
+
+/** Classifies each item of a multi-select value; none if it's empty. A value that isn't a list counts as its only item. */
+export function matchMulti(value: unknown, options: readonly DropdownOption[]): ItemMatch[] {
+  const labels = options.map(({ label }) => label);
+  return itemsOf(value).map((item) => matchLabel(item, labelOf(item), labels, options));
+}
+
+function itemsOf(value: unknown): readonly unknown[] {
+  if (isEmpty(value)) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+/** A multi-select value with an option taken out, or added at the end. Every other item stays as it is. Null once it's empty. */
+export function toggleMultiOption(value: unknown, { label }: DropdownOption): unknown[] | null {
+  const items = itemsOf(value);
+  const others = items.filter((item) => labelOf(item) !== label);
+  if (others.length === items.length) others.push(valueOf(label));
+  return others.length === 0 ? null : others;
 }
 
 export const LIGHT_TEXT = "#ffffff";
@@ -59,28 +129,33 @@ export function isDropdownOption(value: unknown): value is DropdownOption {
   return typeof label === "string" && label !== "" && typeof color === "string" && HEX_COLOR.test(color);
 }
 
-/** True for a `{ name, options }` entry with a non-empty name whose options all have the right shape. */
+/** True for a `{ name, options }` entry with a non-empty name whose options all have the right shape; `multi` is optional. */
 export function isDropdownProperty(value: unknown): value is DropdownProperty {
   if (typeof value !== "object" || value === null) return false;
-  const { name, options } = value as Partial<Record<keyof DropdownProperty, unknown>>;
+  const { name, options, multi } = value as Partial<Record<keyof DropdownProperty, unknown>>;
+  if (multi !== undefined && typeof multi !== "boolean") return false;
   return typeof name === "string" && name !== "" && Array.isArray(options) && options.every(isDropdownOption);
 }
 
-/** Why the option at `index` can't be saved as part of `options`, or null. Labels are compared exactly, like `matchOption` does. */
-export function optionProblem(options: readonly DropdownOption[], index: number): string | null {
+/** Why the option at `index` can't be saved as part of `options`, or null. Labels are compared like the values in notes are. */
+export function optionProblem(options: readonly DropdownOption[], index: number, multi = false): string | null {
   const option = options[index];
   if (!option) return "There is no such option.";
   if (option.label.trim() === "") return "Enter a label.";
-  if (options.some((other, i) => i !== index && other.label === option.label)) return "Another option already has this label.";
+  if (multi && isListLabel(option.label)) return "Add each item as its own option, without the brackets.";
+  const listProblem = presetListProblem(option.label);
+  if (listProblem !== null) return listProblem;
+  const key = singleChoiceKey(option.label);
+  if (options.some((other, i) => i !== index && singleChoiceKey(other.label) === key)) return "Another option already has this label.";
   if (!HEX_COLOR.test(option.color)) return "Pick a color.";
   return null;
 }
 
 /** The first reason `options` can't be saved, or null if the list is valid. */
-export function validateOptions(options: readonly DropdownOption[]): string | null {
+export function validateOptions(options: readonly DropdownOption[], multi = false): string | null {
   if (options.length === 0) return "Keep at least one option.";
   for (let index = 0; index < options.length; index++) {
-    const problem = optionProblem(options, index);
+    const problem = optionProblem(options, index, multi);
     if (problem !== null) return problem;
   }
   return null;
@@ -100,8 +175,8 @@ export function propertyNameProblem(properties: readonly DropdownProperty[], ind
 
 /** The first reason `properties` can't be saved, or null if the list is valid. An empty list is valid: no property gets a pill. */
 export function validateProperties(properties: readonly DropdownProperty[]): string | null {
-  for (const [index, { options }] of properties.entries()) {
-    const problem = propertyNameProblem(properties, index) ?? validateOptions(options);
+  for (const [index, { options, multi }] of properties.entries()) {
+    const problem = propertyNameProblem(properties, index) ?? validateOptions(options, multi);
     if (problem !== null) return problem;
   }
   return null;

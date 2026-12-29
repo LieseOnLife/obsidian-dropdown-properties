@@ -1,5 +1,16 @@
 import { Menu, Notice, type App, type EventRef } from "obsidian";
-import { describeRaw, matchOption, textColorFor, valueOf, type DropdownOption, type DropdownProperty, type OptionMatch } from "./options";
+import {
+  describeRaw,
+  matchMulti,
+  matchOption,
+  optionValue,
+  textColorFor,
+  toggleMultiOption,
+  type DropdownOption,
+  type DropdownProperty,
+  type ItemMatch,
+  type OptionMatch,
+} from "./options";
 import { findProperty, type DropdownPropertiesSettings } from "./settings";
 
 /**
@@ -179,6 +190,7 @@ export function renderPill(
   options: readonly DropdownOption[],
 ): void {
   el.empty();
+  el.removeClass("dropdown-pill-list");
   el.addClass("dropdown-pill");
   el.dataset.dropdownKind = match.kind;
   el.style.removeProperty("--dropdown-bg");
@@ -191,7 +203,8 @@ export function renderPill(
       el.title = `${propertyName}: ${match.option.label}. Click to change.`;
       break;
     case "unknown": {
-      const text = describeRaw(match.raw);
+      // Only an item of a list can be blank text; without quotes its pill would collapse.
+      const text = describeRaw(match.raw) || '""';
       el.setText(text);
       el.title = `"${text}" doesn't match any of the ${options.length} options for ${propertyName}. Click to pick one.`;
       break;
@@ -201,6 +214,19 @@ export function renderPill(
       el.title = `No ${propertyName} set. Click to pick an option.`;
       break;
   }
+}
+
+/** Renders one pill per item into `el`, replacing its contents. `el` itself stays the button that opens the menu. */
+function renderPillList(el: HTMLElement, matches: readonly ItemMatch[], { name, options }: DropdownProperty): void {
+  el.empty();
+  el.removeClass("dropdown-pill");
+  el.addClass("dropdown-pill-list");
+  delete el.dataset.dropdownKind;
+  el.style.removeProperty("--dropdown-bg");
+  el.style.removeProperty("--dropdown-fg");
+  const items = matches.map((match) => (match.kind === "option" ? match.option.label : match.raw));
+  el.title = `${name}: ${describeRaw(items)}. Click to change.`;
+  for (const match of matches) renderPill(el.createSpan(), match, name, options);
 }
 
 class DropdownPill implements RenderedWidget {
@@ -263,7 +289,10 @@ class DropdownPill implements RenderedWidget {
     const { property } = this;
     // Obsidian replaces the pill with its own editor once it hears that the property is gone.
     if (!property) return this.closeMenu();
-    renderPill(this.pillEl, matchOption(this.value, property.options), property.name, property.options);
+    const { name, options, multi } = property;
+    const items = multi ? matchMulti(this.value, options) : [];
+    if (items.length > 0) renderPillList(this.pillEl, items, property);
+    else renderPill(this.pillEl, multi ? { kind: "empty" } : matchOption(this.value, options), name, options);
   }
 
   focus(): void {
@@ -294,8 +323,9 @@ class DropdownPill implements RenderedWidget {
     if (!property) return;
     openedPills.add(this);
     const token = this.menuToken;
-    const { name, options } = property;
-    const current = matchOption(this.value, options);
+    const { name, options, multi } = property;
+    const current: OptionMatch[] = multi ? matchMulti(this.value, options) : [matchOption(this.value, options)];
+    const selected = new Set(current.map((match) => (match.kind === "option" ? match.index : -1)));
     // Native menus would drop the colored pill titles to plain text.
     const menu = new Menu().setUseNativeMenu(false);
     this.menu = menu;
@@ -306,7 +336,7 @@ class DropdownPill implements RenderedWidget {
     });
     // The Properties panel's onChange writes to whichever file the leaf shows now, so a menu left
     // open across a file switch, a new value or a settings change must not write.
-    const write = (value: string | number | null, allowed: (property: DropdownProperty) => boolean): void => {
+    const write = (value: unknown, allowed: (property: DropdownProperty) => boolean): void => {
       if (token !== this.menuToken || !this.installed() || !this.connected) return;
       const { property } = this;
       if (!property || !allowed(property)) return;
@@ -321,11 +351,14 @@ class DropdownPill implements RenderedWidget {
         });
         item
           .setTitle(title)
-          .setChecked(current.kind === "option" && current.index === index)
-          .onClick(() => write(valueOf(label), (now) => now.options.some((o) => o.label === label)));
+          .setChecked(selected.has(index))
+          .onClick(() => {
+            const value = multi ? toggleMultiOption(this.value, option) : optionValue(label);
+            write(value, (now) => now.multi === multi && now.options.some((o) => o.label === label));
+          });
       });
     });
-    if (current.kind !== "empty") {
+    if (current.some(({ kind }) => kind !== "empty")) {
       menu.addSeparator();
       // Plain text, so it can't be mistaken for an option labelled "Clear".
       menu.addItem((item) => {

@@ -13,9 +13,10 @@ export function settingsFromData(data: unknown): DropdownPropertiesSettings {
   const properties = (data as { properties?: unknown } | null)?.properties;
   if (Array.isArray(properties) && properties.every(isDropdownProperty) && validateProperties(properties) === null) {
     return {
-      properties: properties.map(({ name, options }) => ({
+      properties: properties.map(({ name, options, multi }) => ({
         name,
         options: options.map(({ label, color }) => ({ label, color })),
+        ...(multi && { multi }),
       })),
     };
   }

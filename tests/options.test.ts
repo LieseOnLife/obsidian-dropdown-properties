@@ -5,12 +5,17 @@ import {
   LIGHT_TEXT,
   contrastRatio,
   describeRaw,
+  formatPresetList,
+  matchMulti,
   matchOption,
   moveItem,
   newOption,
   optionProblem,
+  optionValue,
+  parsePresetList,
   propertyNameProblem,
   textColorFor,
+  toggleMultiOption,
   validateOptions,
   validateProperties,
   type DropdownOption,
@@ -108,6 +113,118 @@ describe("matchOption", () => {
     const options = [{ label: "urgent", color: "#000000" }];
     expect(matchOption("urgent", options)).toMatchObject({ kind: "option", index: 0 });
     expect(matchOption("0 - top", options)).toEqual({ kind: "unknown", raw: "0 - top" });
+  });
+});
+
+const optionsFor = (...labels: string[]): DropdownOption[] => labels.map((label) => ({ label, color: "#123456" }));
+
+describe("a [list] option", () => {
+  it.each<[string, (string | number)[]]>([
+    ["[eng, product]", ["eng", "product"]],
+    ["[ eng,product ]", ["eng", "product"]],
+    ["[1, 02, true]", [1, "02", "true"]],
+    ["[solo]", ["solo"]],
+  ])("%j writes the list %j, and matches it in a note", (label, list) => {
+    expect(optionValue(label)).toEqual(list);
+    expect(matchOption(list, optionsFor("eng", label))).toMatchObject({ kind: "option", index: 1 });
+  });
+
+  it.each(["[WIP] task", "eng, product", "[[Wiki link]]", "[", "[]", "[ ]", "[a,,b]", "[a, [b]]", "[[a], [b]]", "[a\nb]"])(
+    "%j is no list, so it writes itself",
+    (label) => {
+      expect(parsePresetList(label)).toBeNull();
+      expect(optionValue(label)).toBe(label);
+    },
+  );
+
+  it.each<[unknown]>([[["product", "eng"]], [["eng"]], [["eng", "product", "x"]], [["Eng", "product"]], [["eng", ["product"]]], ["[eng, product]"]])(
+    "[eng, product] doesn't match %j",
+    (value) => {
+      expect(matchOption(value, optionsFor("[eng, product]", "eng"))).toEqual({ kind: "unknown", raw: value });
+    },
+  );
+
+  it("matches items like single values: by their label, whatever their type", () => {
+    expect(matchOption(["2", true], optionsFor("[2, true]")).kind).toBe("option");
+    expect(matchOption([2, "true"], optionsFor("[2, true]")).kind).toBe("option");
+  });
+
+  it("leaves an option labelled as a link matching that text", () => {
+    expect(matchOption("[[Project]]", optionsFor("[[Project]]")).kind).toBe("option");
+    expect(validateOptions(optionsFor("[[Project]]"))).toBeNull();
+    expect(validateOptions(optionsFor("[[Project]]"), true)).toBeNull();
+  });
+
+  it.each<[unknown, string | null]>([
+    [["eng", 2, true], "[eng, 2, true]"],
+    [[], null],
+    ["eng", null],
+    [["a, b"], null],
+    [["a]"], null],
+    [["a", ""], null],
+    [["a", " b"], null],
+    [["a\nb"], null],
+    [["a", null], null],
+    [["a", 2.5], null],
+  ])("for the list %j is %j", (list, label) => {
+    expect(formatPresetList(list)).toBe(label);
+  });
+
+  it.each([
+    ["[]", "Enter at least one item inside […]."],
+    ["[  ]", "Enter at least one item inside […]."],
+    ["[,]", "Remove empty items inside […]."],
+    ["[a, , b]", "Remove empty items inside […]."],
+    ["[a, [b]]", "Nested brackets aren't supported inside […]."],
+    ["[a\nb]", "Remove line breaks inside […]."],
+  ])("%j can't be saved: %s", (label, problem) => {
+    expect(optionProblem(optionsFor(label), 0)).toBe(problem);
+  });
+
+  it("can't be saved twice in different spellings, nor with multiple values", () => {
+    const twice = optionsFor("[a, b]", "[a,b]", "[b, a]");
+    expect([0, 1, 2].map((i) => optionProblem(twice, i))).toEqual([...Array<string>(2).fill("Another option already has this label."), null]);
+    expect(optionProblem(optionsFor("[a, b]"), 0, true)).toBe("Add each item as its own option, without the brackets.");
+    expect(validateProperties([{ name: "teams", options: optionsFor("[a, b]") }])).toBeNull();
+    expect(validateProperties([{ name: "teams", options: optionsFor("[a, b]"), multi: true }])).not.toBeNull();
+  });
+});
+
+describe("multiple values", () => {
+  const options = optionsFor("eng", "product", "2");
+  const [eng, product, two] = options as [DropdownOption, DropdownOption, DropdownOption];
+
+  it.each([undefined, null, "", []])("counts %j as empty, in both modes", (value) => {
+    expect(matchMulti(value, options)).toEqual([]);
+    expect(matchOption(value, options)).toEqual({ kind: "empty" });
+  });
+
+  it("matches each item on its own, in the note's order, and takes a single value as one item", () => {
+    expect(matchMulti(["product", "ops", 2, "", null, ["eng"]], options)).toEqual([
+      { kind: "option", index: 1, option: product },
+      { kind: "unknown", raw: "ops" },
+      { kind: "option", index: 2, option: two },
+      { kind: "unknown", raw: "" },
+      { kind: "unknown", raw: null },
+      { kind: "unknown", raw: ["eng"] },
+    ]);
+    expect(matchMulti("eng", options)).toEqual([{ kind: "option", index: 0, option: eng }]);
+  });
+
+  it.each<[string, unknown, DropdownOption, unknown[] | null]>([
+    ["adds to nothing", null, eng, ["eng"]],
+    ["adds at the end", ["product"], eng, ["product", "eng"]],
+    ["adds a whole number as a number", ["eng"], two, ["eng", 2]],
+    ["adds next to a single value", "product", eng, ["product", "eng"]],
+    ["removes every copy", ["eng", "product", "eng"], eng, ["product"]],
+    ["removes a number written as text", ["eng", "2"], two, ["eng"]],
+    ["keeps items without an option", ["ops", { a: 1 }, "eng", null], eng, ["ops", { a: 1 }, null]],
+    ["gives null for the last item", ["eng"], eng, null],
+    ["gives null for a single value", "eng", eng, null],
+  ])("toggling an option %s", (_what, value, option, expected) => {
+    const before = structuredClone(value);
+    expect(toggleMultiOption(value, option)).toEqual(expected);
+    expect(value).toEqual(before);
   });
 });
 
@@ -271,6 +388,14 @@ describe("settingsFromData", () => {
       { name: "priority", options: [now] },
     ];
     expect(settingsFromData({ properties })).toEqual({ properties });
+  });
+
+  it("keeps whether a property allows multiple values, and leaves out false", () => {
+    const saved = (multi: unknown) => ({ properties: [{ name: "teams", options: [now], multi }] });
+    expect(settingsFromData(saved(true))).toEqual(saved(true));
+    expect(settingsFromData(saved(false)).properties[0]).not.toHaveProperty("multi");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(settingsFromData(saved("yes"))).toEqual(DEFAULT_SETTINGS);
   });
 
   it("keeps an empty list, so removing every property survives a restart", () => {
