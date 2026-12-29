@@ -20,12 +20,12 @@
 }
 
 /* Obsidian halves the controls' width while a row shows an error, which wraps the buttons. */
-.dropdown-option-setting.is-invalid .setting-item-control {
+:is(.dropdown-name-setting, .dropdown-option-setting).is-invalid .setting-item-control {
   max-width: none;
 }
 
 /* The error's length must not widen the controls, or they squeeze the pill. */
-.dropdown-option-setting .setting-item-error {
+:is(.dropdown-name-setting, .dropdown-option-setting) .setting-item-error {
   contain: inline-size;
 }
 

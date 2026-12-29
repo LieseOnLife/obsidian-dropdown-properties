@@ -1,13 +1,15 @@
-import { ButtonComponent, ConfirmationModal, PluginSettingTab, type App, type Setting, type SettingDefinitionItem } from "obsidian";
-import type DropdownPropertiesPlugin from "./main";
 import {
-  DEFAULT_PRIORITY_OPTIONS,
-  moveItem,
-  newOption,
-  optionProblem,
-  validateOptions,
-  type DropdownOption,
-} from "./options";
+  ButtonComponent,
+  ConfirmationModal,
+  PluginSettingTab,
+  type App,
+  type Setting,
+  type SettingDefinitionItem,
+  type SettingGroupItem,
+} from "obsidian";
+import type DropdownPropertiesPlugin from "./main";
+import { moveItem, newOption, optionProblem, propertyNameProblem, validateProperties, type DropdownProperty } from "./options";
+import { applySequence, matchingSequenceId, newProperty, PINK_SEQUENCES } from "./palettes";
 import { DEFAULT_SETTINGS } from "./settings";
 import { renderPill } from "./widget";
 
@@ -16,77 +18,94 @@ type RowAction = "up" | "down" | "delete";
 interface OptionRow {
   labelEl: HTMLInputElement;
   buttons: Record<RowAction, HTMLButtonElement>;
+  /** Shows the option's current label and color. */
+  paint(): void;
   showProblem(): void;
 }
 
-const copyOptions = (options: readonly DropdownOption[]): DropdownOption[] => options.map((option) => ({ ...option }));
+/** The rendered controls of one property. */
+interface PropertyRows {
+  nameEl?: HTMLInputElement;
+  showNameProblem?(): void;
+  showSequence?(): void;
+  options: OptionRow[];
+}
+
+const CUSTOM = "custom";
+
+/** One step per press: a click can move focus to another button, which a held Enter would press too. */
+function ignoreHeldEnter(buttonEl: HTMLButtonElement): void {
+  buttonEl.addEventListener("keydown", (event) => {
+    if (event.repeat && event.key === "Enter") event.preventDefault();
+  });
+}
 
 /**
- * Edits the options of the first configured property.
+ * Edits the configured properties and their options.
  *
  * Edits happen on `draft`; the plugin's settings change only when the whole draft is valid. So a
- * blank or duplicate label shows its error while pills, the dropdown and `data.json` keep the last
- * valid list. Leaving the tab drops a draft that is still invalid.
+ * blank or duplicate name or label shows its error while pills, the dropdown and `data.json` keep
+ * the last valid settings. Leaving the tab drops a draft that is still invalid.
  */
 export class DropdownPropertiesSettingTab extends PluginSettingTab {
-  private draft: DropdownOption[];
-  private rows: OptionRow[] = [];
+  private draft: DropdownProperty[] = [];
+  /** The settings `draft` started from or was last saved as, as JSON. While `draft` equals it, there's nothing to save. */
+  private synced = "";
+  private rows: PropertyRows[] = [];
+  private addPropertyEl: HTMLButtonElement | null = null;
 
   constructor(
     app: App,
     private readonly host: DropdownPropertiesPlugin,
   ) {
     super(app, host);
-    this.draft = this.savedOptions();
+    this.loadDraft();
   }
 
-  private savedOptions(): DropdownOption[] {
-    return copyOptions(this.host.settings.properties[0]?.options ?? []);
+  private loadDraft(): void {
+    this.draft = structuredClone(this.host.settings.properties);
+    this.synced = JSON.stringify(this.draft);
   }
 
   override getSettingDefinitions(): SettingDefinitionItem[] {
-    this.rows.length = this.draft.length;
-    const property = this.host.settings.properties[0];
-    if (!property) {
-      return [
-        {
-          name: "No properties",
-          desc: "No property shows as a pill. Reset brings back priority with its six pink options. Your notes don't change.",
-          render: (setting) => {
-            setting.addButton((button) => button.setButtonText("Reset").onClick(() => this.restoreDefaults()));
-          },
-        },
-      ];
-    }
+    // Something else may have changed the settings; only edits made here outrank that.
+    const edited = JSON.stringify(this.draft) !== this.synced;
+    if (!edited && JSON.stringify(this.host.settings.properties) !== this.synced) this.loadDraft();
+    this.rows = this.draft.map((property, p) => {
+      const rows = this.rows[p] ?? { options: [] };
+      rows.options.length = property.options.length;
+      return rows;
+    });
     return [
+      this.draft.length === 0
+        ? {
+            name: "No properties",
+            desc: "No property shows as a pill. Add one, or reset to bring back priority. Your notes don't change.",
+          }
+        : {
+            name: "Properties shown as pills",
+            desc:
+              "A property's dropdown offers its options in this order. Changes here never edit your notes: " +
+              "after you rename or delete an option, a note with the old label keeps it, with a red outline, until you pick another.",
+          },
+      ...this.draft.map((_property, p) => this.propertyGroup(p)),
       {
-        name: `Options for ${property.name}`,
-        desc:
-          "The dropdown offers these options in this order. Renaming or deleting an option doesn't change your notes: " +
-          "a note with the old label keeps it and shows it with a red outline until you pick an option.",
-      },
-      {
-        type: "group",
-        id: "options",
-        items: this.draft.map((_option, index) => ({
-          name: `Option ${index + 1}`,
-          searchable: false,
-          render: (setting: Setting) => this.renderRow(setting, index),
-        })),
-      },
-      {
-        name: "Add an option",
+        name: "Add a property",
         render: (setting) => {
-          setting.addButton((button) => button.setButtonText("Add option").onClick(() => this.addOption()));
+          setting.addButton((button) => {
+            button.setButtonText("Add property").onClick(() => this.addProperty());
+            this.addPropertyEl = button.buttonEl;
+            ignoreHeldEnter(button.buttonEl);
+          });
         },
       },
       {
-        name: "Reset to the default options",
-        desc: "Brings back the six pink options and discards your changes.",
+        name: "Reset to defaults",
+        desc: "Brings back priority with its six pink options and discards every other property.",
         render: (setting) => {
           setting.addButton((button) =>
             button
-              .setButtonText("Reset options")
+              .setButtonText("Reset to defaults")
               .setDestructive()
               .onClick(() => this.confirmReset()),
           );
@@ -98,28 +117,116 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   /** Saves an edit that never got a change event, or drops an invalid draft. */
   override hide(): void {
     this.commit();
-    this.draft = this.savedOptions();
+    this.loadDraft();
     // Obsidian renders the next opening from definitions made now. It calls hide() while this tab
     // still counts as active, so wait until it doesn't, or update() would draw the closing tab again.
     queueMicrotask(() => this.update());
   }
 
-  private renderRow(setting: Setting, index: number): void {
-    const option = this.draft[index];
-    const property = this.host.settings.properties[0];
-    if (!option || !property) return;
+  private propertyGroup(p: number): SettingDefinitionItem {
+    const options = this.draft[p]?.options ?? [];
+    return {
+      type: "group",
+      id: `property-${p}`,
+      heading: `Property ${p + 1}`,
+      items: [
+        {
+          name: "Property name",
+          desc: "Upper and lower case count as the same.",
+          render: (setting) => this.renderName(setting, p),
+        },
+        {
+          name: "Color sequence",
+          desc: "Recolors every option of this property.",
+          render: (setting) => this.renderSequence(setting, p),
+        },
+        ...options.map(
+          (_option, i): SettingGroupItem => ({
+            name: `Option ${i + 1}`,
+            searchable: false,
+            render: (setting) => this.renderOption(setting, p, i),
+          }),
+        ),
+        {
+          name: "Add an option",
+          render: (setting) => {
+            setting.addButton((button) => {
+              button.setButtonText("Add option").onClick(() => this.addOption(p));
+              button.buttonEl.setAttribute("aria-label", `Add option to property ${p + 1}`);
+            });
+          },
+        },
+      ],
+    };
+  }
+
+  private renderName(setting: Setting, p: number): void {
+    const property = this.draft[p];
+    const rows = this.rows[p];
+    if (!property || !rows) return;
+    setting.setClass("dropdown-name-setting");
+    setting.addText((text) => {
+      const nameEl = text.inputEl;
+      nameEl.setAttribute("aria-label", `Name of property ${p + 1}`);
+      text.setValue(property.name).onChange((name) => {
+        property.name = name;
+        for (const other of this.rows) other.showNameProblem?.();
+      });
+      nameEl.addEventListener("change", () => this.commit());
+      rows.nameEl = nameEl;
+      rows.showNameProblem = () => {
+        const problem = propertyNameProblem(this.draft, p);
+        setting.setErrorMessage(problem);
+        nameEl.setAttribute("aria-invalid", String(problem !== null));
+      };
+    });
+    this.addIconButton(setting, "lucide-trash-2", `Delete property ${p + 1}`, false, () => this.deleteProperty(p));
+    rows.showNameProblem?.();
+  }
+
+  private renderSequence(setting: Setting, p: number): void {
+    const property = this.draft[p];
+    const rows = this.rows[p];
+    if (!property || !rows) return;
+    setting.addDropdown((dropdown) => {
+      const { selectEl } = dropdown;
+      selectEl.setAttribute("aria-label", `Color sequence of property ${p + 1}`);
+      for (const { id, name } of PINK_SEQUENCES) dropdown.addOption(id, name);
+      // Only reports colors picked one by one, so it can't be chosen.
+      const customEl = selectEl.createEl("option", { value: CUSTOM, text: "Custom" });
+      customEl.disabled = true;
+      rows.showSequence = () => {
+        const id = matchingSequenceId(property.options);
+        customEl.hidden = id !== null;
+        dropdown.setValue(id ?? CUSTOM);
+      };
+      rows.showSequence();
+      dropdown.onChange((id) => {
+        // The option rows hold on to these objects, so recolor them in place.
+        applySequence(property.options, id).forEach((option, i) => Object.assign(property.options[i] ?? {}, option));
+        for (const row of rows.options) row.paint();
+        rows.showSequence?.();
+        this.commit();
+      });
+    });
+  }
+
+  private renderOption(setting: Setting, p: number, i: number): void {
+    const property = this.draft[p];
+    const option = property?.options[i];
+    const rows = this.rows[p];
+    if (!property || !option || !rows) return;
     setting.setClass("dropdown-option-setting");
-    const position = `option ${index + 1}`;
+    const position = `option ${i + 1} of property ${p + 1}`;
     setting.nameEl.empty();
     const pillEl = setting.nameEl.createSpan();
-    const paint = (): void => {
+    const paintPill = (): void => {
       // A blank label would collapse the pill.
       const shown = option.label.trim() === "" ? { ...option, label: "\u00a0" } : option;
-      renderPill(pillEl, { kind: "option", index, option: shown }, property.name, this.draft);
+      renderPill(pillEl, { kind: "option", index: i, option: shown }, property.name, property.options);
       pillEl.addClass("dropdown-pill-preview");
       pillEl.removeAttribute("title");
     };
-    paint();
 
     let labelEl!: HTMLInputElement;
     setting.addText((text) => {
@@ -127,68 +234,91 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
       labelEl.setAttribute("aria-label", `Label of ${position}`);
       text.setValue(option.label).onChange((label) => {
         option.label = label;
-        paint();
-        for (const row of this.rows) row.showProblem();
+        paintPill();
+        for (const row of rows.options) row.showProblem();
       });
       labelEl.addEventListener("change", () => this.commit());
     });
     // ColorComponent only reports the final pick; the preview should follow while the picker is open.
     const colorEl = setting.controlEl.createEl("input", { type: "color", attr: { "aria-label": `Color of ${position}` } });
-    colorEl.value = option.color;
     colorEl.addEventListener("input", () => {
       option.color = colorEl.value;
-      paint();
+      paintPill();
+      rows.showSequence?.();
     });
     colorEl.addEventListener("change", () => this.commit());
-    const last = this.draft.length - 1;
-    const button = (icon: string, tooltip: string, disabled: boolean, onClick: () => void): HTMLButtonElement => {
-      const { buttonEl } = new ButtonComponent(setting.controlEl)
-        .setIcon(icon)
-        .setTooltip(tooltip)
-        .setDisabled(disabled)
-        .onClick(onClick);
-      // One step per press: at an end, focus moves to the opposite button, and a held Enter would undo the move.
-      buttonEl.addEventListener("keydown", (event) => {
-        if (event.repeat && event.key === "Enter") event.preventDefault();
-      });
-      return buttonEl;
-    };
-    this.rows[index] = {
+    const last = property.options.length - 1;
+    const row: OptionRow = {
       labelEl,
       buttons: {
-        up: button("lucide-arrow-up", `Move ${position} up`, index === 0, () => this.move(index, -1)),
-        down: button("lucide-arrow-down", `Move ${position} down`, index === last, () => this.move(index, 1)),
-        delete: button("lucide-trash-2", `Delete ${position}`, last === 0, () => this.deleteOption(index)),
+        up: this.addIconButton(setting, "lucide-arrow-up", `Move ${position} up`, i === 0, () => this.moveOption(p, i, -1)),
+        down: this.addIconButton(setting, "lucide-arrow-down", `Move ${position} down`, i === last, () => this.moveOption(p, i, 1)),
+        delete: this.addIconButton(setting, "lucide-trash-2", `Delete ${position}`, last === 0, () => this.deleteOption(p, i)),
+      },
+      paint: () => {
+        colorEl.value = option.color;
+        paintPill();
       },
       showProblem: () => {
-        const problem = optionProblem(this.draft, index);
+        const problem = optionProblem(property.options, i);
         setting.setErrorMessage(problem);
         labelEl.setAttribute("aria-invalid", String(problem !== null));
       },
     };
-    this.rows[index].showProblem();
+    rows.options[i] = row;
+    row.paint();
+    row.showProblem();
   }
 
-  private addOption(): void {
-    this.draft.push(newOption(this.draft));
+  private addIconButton(setting: Setting, icon: string, tooltip: string, disabled: boolean, onClick: () => void): HTMLButtonElement {
+    const { buttonEl } = new ButtonComponent(setting.controlEl)
+      .setIcon(icon)
+      .setTooltip(tooltip)
+      .setDisabled(disabled)
+      .onClick(onClick);
+    ignoreHeldEnter(buttonEl);
+    return buttonEl;
+  }
+
+  private addProperty(): void {
+    this.draft.push(newProperty(this.draft));
     this.redraw();
-    const { labelEl } = this.rows[this.draft.length - 1] ?? {};
+    const nameEl = this.rows.at(-1)?.nameEl;
+    nameEl?.focus();
+    nameEl?.select();
+  }
+
+  private deleteProperty(p: number): void {
+    this.draft.splice(p, 1);
+    this.redraw();
+    (this.rows[Math.min(p, this.draft.length - 1)]?.nameEl ?? this.addPropertyEl)?.focus();
+  }
+
+  private addOption(p: number): void {
+    const options = this.draft[p]?.options;
+    if (!options) return;
+    options.push(newOption(options));
+    this.redraw();
+    const labelEl = this.rows[p]?.options.at(-1)?.labelEl;
     labelEl?.focus();
     labelEl?.select();
   }
 
-  private deleteOption(index: number): void {
-    if (this.draft.length <= 1) return;
-    this.draft.splice(index, 1);
+  private deleteOption(p: number, i: number): void {
+    const options = this.draft[p]?.options;
+    if (!options || options.length <= 1) return;
+    options.splice(i, 1);
     this.redraw();
-    this.rows[Math.min(index, this.draft.length - 1)]?.labelEl.focus();
+    this.rows[p]?.options[Math.min(i, options.length - 1)]?.labelEl.focus();
   }
 
-  private move(index: number, offset: -1 | 1): void {
-    this.draft = moveItem(this.draft, index, index + offset);
+  private moveOption(p: number, i: number, offset: -1 | 1): void {
+    const property = this.draft[p];
+    if (!property) return;
+    property.options = moveItem(property.options, i, i + offset);
     this.redraw();
     // Follow the option, so pressing again keeps moving it. At an end that button is disabled.
-    const buttons = this.rows[index + offset]?.buttons;
+    const buttons = this.rows[p]?.options[i + offset]?.buttons;
     if (!buttons) return;
     const [same, other] = offset < 0 ? [buttons.up, buttons.down] : [buttons.down, buttons.up];
     (same.disabled ? other : same).focus();
@@ -196,15 +326,17 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
 
   private confirmReset(): void {
     const modal = new ConfirmationModal(this.app);
-    modal.setTitle("Reset to the default options?");
-    modal.setContent("Your labels, colors and order are replaced by the six pink options. Your notes don't change.");
+    modal.setTitle("Reset to defaults?");
+    modal.setContent(
+      "Your properties, with their labels, colors and order, are replaced by priority and its six pink options. Your notes don't change.",
+    );
     modal
       .addButton((button) =>
         button
-          .setButtonText("Reset options")
+          .setButtonText("Reset to defaults")
           .setDestructive()
           .onClick(() => {
-            this.draft = copyOptions(DEFAULT_PRIORITY_OPTIONS);
+            this.draft = structuredClone(DEFAULT_SETTINGS.properties);
             this.redraw();
           }),
       )
@@ -219,15 +351,9 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   }
 
   private commit(): void {
-    const [property, ...others] = this.host.settings.properties;
-    if (!property || validateOptions(this.draft) !== null) return;
-    if (JSON.stringify(this.draft) === JSON.stringify(property.options)) return;
-    void this.host.applySettings({ properties: [{ name: property.name, options: this.draft }, ...others] });
-  }
-
-  private restoreDefaults(): void {
-    void this.host.applySettings(DEFAULT_SETTINGS);
-    this.draft = this.savedOptions();
-    this.update();
+    const edited = JSON.stringify(this.draft);
+    if (edited === this.synced || validateProperties(this.draft) !== null) return;
+    this.synced = edited;
+    void this.host.applySettings({ properties: this.draft });
   }
 }

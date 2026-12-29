@@ -1,0 +1,357 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { App } from "obsidian";
+import type DropdownPropertiesPlugin from "../src/main";
+import { DEFAULT_SETTINGS, type DropdownPropertiesSettings } from "../src/settings";
+import { DropdownPropertiesSettingTab } from "../src/settings-tab";
+
+/** Stand-ins for the parts of Obsidian's settings that the tab uses. `screen` holds what the last `update()` rendered. */
+const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
+  class FakeElement extends EventTarget {
+    readonly attributes: Record<string, string> = {};
+    readonly dataset: Record<string, string> = {};
+    readonly styles: Record<string, string> = {};
+    readonly style = {
+      setProperty: (name: string, value: string) => void (this.styles[name] = value),
+      removeProperty: (name: string) => void delete this.styles[name],
+    };
+    text = "";
+    title = "";
+    value = "";
+    disabled = false;
+    hidden = false;
+    empty(): void {
+      this.text = "";
+    }
+    setText(text: string): void {
+      this.text = text;
+    }
+    addClass(): void {}
+    setAttribute(name: string, value: string): void {
+      this.attributes[name] = value;
+    }
+    removeAttribute(name: string): void {
+      delete this.attributes[name];
+    }
+    createSpan(): FakeElement {
+      return (screen.pills[screen.pills.length] = new FakeElement());
+    }
+    createEl(_tag: string, { attr = {}, text = "" }: { attr?: Record<string, string>; text?: string }): FakeElement {
+      const el = new FakeElement();
+      Object.assign(el.attributes, attr);
+      el.text = text;
+      screen.elements.push(el);
+      return el;
+    }
+    focus(): void {
+      screen.focused = this;
+    }
+    select(): void {}
+  }
+  const screen = {
+    elements: [] as FakeElement[],
+    pills: [] as FakeElement[],
+    names: [] as string[],
+    errors: new Map<object, string>(),
+    focused: null as FakeElement | null,
+    modal: null as FakeModal | null,
+  };
+  class FakeButton {
+    readonly buttonEl = new FakeElement().createEl("button", {});
+    setButtonText(text: string): this {
+      this.buttonEl.text = text;
+      return this;
+    }
+    setIcon(): this {
+      return this;
+    }
+    setDestructive(): this {
+      return this;
+    }
+    setTooltip(tooltip: string): this {
+      this.buttonEl.attributes["aria-label"] = tooltip;
+      return this;
+    }
+    setDisabled(disabled: boolean): this {
+      this.buttonEl.disabled = disabled;
+      return this;
+    }
+    onClick(click: () => void): this {
+      this.buttonEl.addEventListener("click", click);
+      return this;
+    }
+  }
+  /** A text input or a dropdown. */
+  class FakeInput {
+    readonly inputEl = new FakeElement().createEl("input", {});
+    readonly selectEl = this.inputEl;
+    constructor(private readonly event: string) {}
+    addOption(): this {
+      return this;
+    }
+    setValue(value: string): this {
+      this.inputEl.value = value;
+      return this;
+    }
+    onChange(callback: (value: string) => void): this {
+      this.inputEl.addEventListener(this.event, () => callback(this.inputEl.value));
+      return this;
+    }
+  }
+  class FakeSetting {
+    readonly nameEl = new FakeElement();
+    readonly controlEl = new FakeElement();
+    setClass(): this {
+      return this;
+    }
+    addText(build: (text: FakeInput) => void): this {
+      build(new FakeInput("input"));
+      return this;
+    }
+    addDropdown(build: (dropdown: FakeInput) => void): this {
+      build(new FakeInput("change"));
+      return this;
+    }
+    addButton(build: (button: FakeButton) => void): this {
+      build(new FakeButton());
+      return this;
+    }
+    setErrorMessage(message: string | null): this {
+      if (message === null) screen.errors.delete(this);
+      else screen.errors.set(this, message);
+      return this;
+    }
+  }
+  interface Definition {
+    name?: string;
+    items?: Definition[];
+    render?: (setting: FakeSetting) => void;
+  }
+  class FakeTab {
+    update(): void {
+      const definitions = (this as unknown as { getSettingDefinitions(): Definition[] }).getSettingDefinitions();
+      Object.assign(screen, { elements: [], pills: [], names: [], errors: new Map(), focused: null });
+      for (const { name, render } of definitions.flatMap((definition) => definition.items ?? [definition])) {
+        screen.names.push(name ?? "");
+        render?.(new FakeSetting());
+      }
+    }
+  }
+  class FakeModal {
+    confirm!: FakeButton;
+    setTitle(): void {}
+    setContent(): void {}
+    addButton(build: (button: FakeButton) => void): this {
+      this.confirm = new FakeButton();
+      build(this.confirm);
+      return this;
+    }
+    addCancelButton(): this {
+      return this;
+    }
+    open(): void {
+      screen.modal = this;
+    }
+  }
+  return { screen, FakeTab, FakeModal, FakeButton };
+});
+vi.mock("obsidian", () => ({ PluginSettingTab: FakeTab, ConfirmationModal: FakeModal, ButtonComponent: FakeButton }));
+
+/** The control with this aria-label or, for a plain button, this text. */
+function control(label: string): (typeof screen.elements)[number] {
+  const found = screen.elements.find((el) => (el.attributes["aria-label"] ?? el.text) === label);
+  if (!found) throw new Error(`no control ${label}`);
+  return found;
+}
+function click(label: string): void {
+  expect(control(label).disabled).toBe(false);
+  control(label).dispatchEvent(new Event("click"));
+}
+/** Types without leaving the field: only `input` fires. */
+function type(label: string, value: string): void {
+  control(label).value = value;
+  control(label).dispatchEvent(new Event("input"));
+}
+/** Types or picks a value and leaves the control. */
+function enter(label: string, value: string): void {
+  type(label, value);
+  control(label).dispatchEvent(new Event("change"));
+}
+const pillColors = () => screen.pills.map((pill) => pill.styles["--dropdown-bg"]);
+const errors = () => [...screen.errors.values()];
+const option = (label: string, color: string) => ({ label, color });
+
+let host: { settings: DropdownPropertiesSettings; applySettings(next: DropdownPropertiesSettings): Promise<void> };
+let saves: number;
+let tab: DropdownPropertiesSettingTab;
+const names = () => host.settings.properties.map(({ name }) => name);
+const labels = (p: number) => host.settings.properties[p]?.options.map(({ label }) => label);
+
+function open(settings: DropdownPropertiesSettings = DEFAULT_SETTINGS): void {
+  host = {
+    settings: structuredClone(settings),
+    applySettings: (next) => {
+      saves++;
+      host.settings = structuredClone(next);
+      return Promise.resolve();
+    },
+  };
+  tab = new DropdownPropertiesSettingTab({} as App, host as unknown as DropdownPropertiesPlugin);
+  tab.update();
+}
+beforeEach(() => {
+  saves = 0;
+  open();
+});
+
+describe("properties", () => {
+  it("adds one in the next sequence and selects its name", () => {
+    click("Add property");
+    expect(names()).toEqual(["priority", "status"]);
+    expect(control("Color sequence of property 1").value).toBe("classic-pink");
+    expect(control("Color sequence of property 2").value).toBe("hot-magenta");
+    expect(screen.focused).toBe(control("Name of property 2"));
+  });
+
+  it("renames one once the field is left", () => {
+    type("Name of property 1", "stage");
+    expect(saves).toBe(0);
+    enter("Name of property 1", "stage");
+    expect(names()).toEqual(["stage"]);
+  });
+
+  it("deletes the last one, and reset brings back the default after a confirmation", () => {
+    click("Delete property 1");
+    expect(host.settings).toEqual({ properties: [] });
+    expect(screen.names[0]).toBe("No properties");
+    expect(screen.focused).toBe(control("Add property"));
+
+    click("Reset to defaults");
+    expect(names()).toEqual([]);
+    screen.modal?.confirm.buttonEl.dispatchEvent(new Event("click"));
+    expect(host.settings).toEqual(DEFAULT_SETTINGS);
+    expect(screen.pills).toHaveLength(6);
+  });
+
+  it("marks both of two equal names, and clears both when one changes", () => {
+    click("Add property");
+    enter("Name of property 2", "PRIORITY");
+    expect(errors()).toEqual(Array(2).fill("Another property already has this name."));
+    expect(control("Name of property 1").attributes["aria-invalid"]).toBe("true");
+    expect(names()).toEqual(["priority", "status"]);
+
+    enter("Name of property 1", "area");
+    expect(errors()).toEqual([]);
+    expect(names()).toEqual(["area", "PRIORITY"]);
+  });
+
+  it.each(["", "  ", " stage"])("doesn't save the name %j", (name) => {
+    enter("Name of property 1", name);
+    expect(errors()).toHaveLength(1);
+    expect(saves).toBe(0);
+  });
+});
+
+describe("color sequences", () => {
+  it("recolor the previews and color inputs of that property only", () => {
+    click("Add property");
+    const second = pillColors().slice(6);
+    enter("Color sequence of property 1", "dusty-rose");
+    expect(pillColors()).toEqual(["#6e2c46", "#944663", "#b4637a", "#d78298", "#ea9ab2", "#f5ccd8", ...second]);
+    expect(control("Color of option 2 of property 1").value).toBe("#944663");
+    expect(host.settings.properties[0]?.options[1]).toEqual(option("1 - Highest", "#944663"));
+  });
+
+  it("show Custom for any other color, live, and the sequence again once it matches", () => {
+    type("Color of option 1 of property 1", "#00ff00");
+    expect(control("Color sequence of property 1").value).toBe("custom");
+    expect(control("Custom").hidden).toBe(false);
+    expect(pillColors()[0]).toBe("#00ff00");
+    expect(saves).toBe(0);
+
+    enter("Color of option 1 of property 1", "#ad1457");
+    expect(control("Color sequence of property 1").value).toBe("classic-pink");
+    expect(control("Custom").hidden).toBe(true);
+  });
+
+  it("keep later edits: a label typed after a recolor is saved with the new color", () => {
+    enter("Color sequence of property 1", "coral-blossom");
+    enter("Label of option 1 of property 1", "Now");
+    expect(host.settings.properties[0]?.options[0]).toEqual(option("Now", "#9c1f4b"));
+  });
+});
+
+describe("options", () => {
+  beforeEach(() => {
+    open({ properties: [DEFAULT_SETTINGS.properties, [{ name: "size", options: [option("S", "#111111"), option("L", "#eeeeee")] }]].flat() });
+  });
+
+  it("are added, moved and deleted within their own property", () => {
+    click("Add option to property 2");
+    expect(labels(1)).toEqual(["S", "L", "New option"]);
+    expect(screen.focused).toBe(control("Label of option 3 of property 2"));
+
+    click("Move option 3 of property 2 up");
+    expect(labels(1)).toEqual(["S", "New option", "L"]);
+    expect(screen.focused).toBe(control("Move option 2 of property 2 up"));
+    click("Move option 2 of property 2 up");
+    // Already first, so its "up" button is disabled.
+    expect(screen.focused).toBe(control("Move option 1 of property 2 down"));
+
+    click("Delete option 1 of property 2");
+    click("Delete option 1 of property 2");
+    expect(labels(1)).toEqual(["L"]);
+    expect(control("Delete option 1 of property 2").disabled).toBe(true);
+    expect(labels(0)).toHaveLength(6);
+  });
+
+  it("with a blank or duplicate label block every save until fixed", () => {
+    enter("Label of option 1 of property 2", "L");
+    expect(errors()).toEqual(Array(2).fill("Another option already has this label."));
+    enter("Label of option 1 of property 2", "");
+    expect(errors()).toEqual(["Enter a label."]);
+    enter("Name of property 1", "urgency");
+    expect(saves).toBe(0);
+
+    enter("Label of option 1 of property 2", "XS");
+    expect(names()).toEqual(["urgency", "size"]);
+    expect(labels(1)).toEqual(["XS", "L"]);
+  });
+});
+
+describe("leaving the tab", () => {
+  it("saves a valid edit whose field was never left", () => {
+    type("Name of property 1", "stage");
+    tab.hide();
+    expect(names()).toEqual(["stage"]);
+  });
+
+  it("drops an invalid edit", async () => {
+    enter("Name of property 1", "");
+    tab.hide();
+    await Promise.resolve();
+    expect(saves).toBe(0);
+    expect(control("Name of property 1").value).toBe("priority");
+    expect(errors()).toEqual([]);
+  });
+
+  it("keeps settings that something else changed meanwhile", async () => {
+    host.settings = { properties: [{ name: "area", options: [option("A", "#111111")] }] };
+    tab.hide();
+    await Promise.resolve();
+    expect(saves).toBe(0);
+    expect(names()).toEqual(["area"]);
+    expect(control("Name of property 1").value).toBe("area");
+  });
+});
+
+it("shows settings that something else changed when it redraws, unless there are unsaved edits", () => {
+  host.settings = { properties: [] };
+  tab.update();
+  expect(screen.names[0]).toBe("No properties");
+
+  open();
+  enter("Name of property 1", "");
+  host.settings = { properties: [] };
+  tab.update();
+  expect(control("Name of property 1").value).toBe("");
+});
