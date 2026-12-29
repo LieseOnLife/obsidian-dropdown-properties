@@ -202,17 +202,17 @@ function click(label: string): void {
   control(label).dispatchEvent(new Event("click"));
 }
 /** Holds a button down, and returns what releasing it does: a button that was replaced meanwhile gets no click. */
-function hold(label: string, button = 0): () => void {
+function hold(label: string, pointer = {}): () => void {
   const held = control(label);
-  press(held, button);
+  press(held, pointer);
   return () => {
     tab.containerEl.win.dispatchEvent(new Event("pointerup"));
-    if (screen.elements.includes(held)) held.dispatchEvent(new Event("click"));
+    if (screen.elements.includes(held)) clickThrough(label);
   };
 }
 /** The pointer goes down on a button, or on empty space. */
-function press(buttonEl: object | null, button = 0): void {
-  const down = Object.assign(new Event("capture pointerdown"), { button });
+function press(buttonEl: object | null, pointer = {}): void {
+  const down = Object.assign(new Event("capture pointerdown"), { button: 0, isPrimary: true }, pointer);
   Object.defineProperty(down, "target", { value: { closest: () => buttonEl } });
   tab.containerEl.dispatchEvent(down);
 }
@@ -544,20 +544,36 @@ describe("a new property", () => {
     expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
     clickThrough("Delete option 1 of property 2");
     expect(labels(1)).toEqual(["beta", "Option 3"]);
+    hold("Delete option 1 of property 2")();
+    expect(labels(1)).toEqual(["Option 3"]);
   });
 
-  it("keeps the click of a key press after a button was redrawn under the pointer", () => {
+  it.each([
+    ["a right-click", { button: 2 }],
+    ["a second finger", { isPrimary: false }],
+  ])("still drops that click when %s comes before it", (_, pointer) => {
+    enter("Name of property 2", "stage");
+    press(null);
+    vi.runAllTimers();
+    press(null, pointer);
+    clickThrough("Delete option 1 of property 2");
+    expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
+  });
+
+  it("keeps the click of a key press after a button was redrawn under the pointer, and still drops the tap's", () => {
     enter("Name of property 2", "stage");
     hold("Delete option 1 of property 2");
     tab.containerEl.win.dispatchEvent(new Event("pointercancel"));
     vi.runAllTimers();
     clickThrough("Delete option 1 of property 2", 0);
     expect(labels(1)).toEqual(["beta", "Option 3"]);
+    clickThrough("Delete option 1 of property 2");
+    expect(labels(1)).toEqual(["beta", "Option 3"]);
   });
 
   it("doesn't let a right-click hold up the new options", () => {
     enter("Name of property 2", "stage");
-    hold("Add option to property 2", 2);
+    hold("Add option to property 2", { button: 2 });
     vi.runAllTimers();
     expect(control("Label of option 1 of property 2").value).toBe("alpha");
   });

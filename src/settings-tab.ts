@@ -78,9 +78,9 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     this.containerEl.addEventListener("input", () => (this.typing = true));
     this.containerEl.addEventListener(
       "pointerdown",
-      ({ target, button }) => {
-        // Only the main button clicks.
-        if (button !== 0) return;
+      ({ target, button, isPrimary }) => {
+        // Only the main button and the first finger click.
+        if (button !== 0 || !isPrimary) return;
         this.pressedRows = this.rows;
         if ((target as Element).closest("button")) this.holdRedraw();
       },
