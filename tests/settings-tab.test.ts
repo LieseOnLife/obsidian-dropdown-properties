@@ -487,6 +487,27 @@ describe("a new property", () => {
     expect(screen.focused).toBe(control("Label of option 4 of property 2"));
   });
 
+  it.each(["Color sequence of property 2", "Color of option 1 of property 1"])(
+    "keeps '%s' on screen while it's in use, and shows the new options once it's left",
+    (label) => {
+      enter("Name of property 2", "stage");
+      const used = control(label);
+      used.dispatchEvent(new Event("focus"));
+      vi.runAllTimers();
+      expect(control(label)).toBe(used);
+      tab.containerEl.dispatchEvent(new Event("focusout"));
+      vi.runAllTimers();
+      expect(control("Label of option 1 of property 2").value).toBe("alpha");
+    },
+  );
+
+  it("shows the new options when the swatch of a replaced one is pressed", () => {
+    enter("Name of property 2", "stage");
+    control("Color of option 1 of property 2").dispatchEvent(new Event("focus"));
+    vi.runAllTimers();
+    expect(control("Label of option 1 of property 2").value).toBe("alpha");
+  });
+
   it.each(["pointerup", "pointercancel", "blur"])("shows the new options after a press that ends with %s and no click", (end) => {
     enter("Name of property 2", "stage");
     hold("Add option to property 2");

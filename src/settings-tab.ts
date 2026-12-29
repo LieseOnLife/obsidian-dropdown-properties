@@ -57,7 +57,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   private rows: PropertyRows[] = [];
   /** Whether a rename replaced options whose old rows are still on screen. */
   private stale = false;
-  /** Whether the field in use holds an edit that no `change` event has reported yet. */
+  /** Whether the field in use holds an edit that no `change` event has reported yet, or may have its list or picker open. */
   private typing = false;
   /** Whether a button is held down. Replacing it before it's released would lose its click. */
   private pressing = false;
@@ -231,6 +231,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     setting.addDropdown((dropdown) => {
       const { selectEl } = dropdown;
       selectEl.setAttribute("aria-label", `Color sequence of property ${p + 1}`);
+      selectEl.addEventListener("focus", () => (this.typing = true));
       for (const { id, name } of PINK_SEQUENCES) dropdown.addOption(id, name);
       // Only reports colors picked one by one, so it can't be chosen.
       const customEl = selectEl.createEl("option", { value: CUSTOM, text: "Custom" });
@@ -282,6 +283,10 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     });
     // ColorComponent only reports the final pick; the preview should follow while the picker is open.
     const colorEl = setting.controlEl.createEl("input", { type: "color", attr: { "aria-label": `Color of ${position}` } });
+    colorEl.addEventListener("focus", () => {
+      // A replaced option can't take a color, so its swatch doesn't hold up the redraw.
+      if (property.options[i] === option) this.typing = true;
+    });
     colorEl.addEventListener("input", () => {
       if (property.options[i] !== option) return this.updateInPlace();
       option.color = colorEl.value;
