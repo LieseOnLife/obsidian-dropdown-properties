@@ -55,11 +55,18 @@ export function matchingSequenceId(options: readonly DropdownOption[]): string |
 
 const SUGGESTED_NAMES = ["status", "stage", "category", "area"];
 
-/** A property to append to `existing`: an unused name, and three options in the next sequence. */
-export function newProperty(existing: readonly DropdownProperty[]): DropdownProperty {
+/** Options in a sequence for the values a property already has, topped up with "Option n" to at least three. */
+export function starterOptions(labels: readonly string[], sequenceId: string): DropdownOption[] {
+  const shown = [...labels];
+  for (let n = shown.length + 1; shown.length < 3; n++) if (!shown.includes(`Option ${n}`)) shown.push(`Option ${n}`);
+  return applySequence(shown.map((label) => ({ label, color: "" })), sequenceId);
+}
+
+/** A property to append to `existing`: an unused name, with starter options in the next sequence. */
+export function newProperty(existing: readonly DropdownProperty[], labelsFor: (name: string) => readonly string[]): DropdownProperty {
   const taken = new Set(existing.map(({ name }) => name.trim().toLowerCase()));
   let name = SUGGESTED_NAMES.find((suggestion) => !taken.has(suggestion));
   for (let n = 2; name === undefined; n++) if (!taken.has(`property ${n}`)) name = `property ${n}`;
-  const { stops } = PINK_SEQUENCES[existing.length % PINK_SEQUENCES.length] ?? CLASSIC_PINK;
-  return { name, options: sequenceColors(stops, 3).map((color, i) => ({ label: `Option ${i + 1}`, color })) };
+  const { id } = PINK_SEQUENCES[existing.length % PINK_SEQUENCES.length] ?? CLASSIC_PINK;
+  return { name, options: starterOptions(labelsFor(name), id) };
 }

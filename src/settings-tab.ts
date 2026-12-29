@@ -8,8 +8,9 @@ import {
   type SettingGroupItem,
 } from "obsidian";
 import type DropdownPropertiesPlugin from "./main";
+import { labelsInNotes } from "./note-values";
 import { moveItem, newOption, optionProblem, propertyNameProblem, validateProperties, type DropdownProperty } from "./options";
-import { applySequence, matchingSequenceId, newProperty, PINK_SEQUENCES } from "./palettes";
+import { applySequence, matchingSequenceId, newProperty, PINK_SEQUENCES, starterOptions } from "./palettes";
 import { DEFAULT_SETTINGS } from "./settings";
 import { renderPill } from "./widget";
 
@@ -33,6 +34,8 @@ interface PropertyRows {
 
 const CUSTOM = "custom";
 
+const labelsOf = ({ options }: DropdownProperty): string => JSON.stringify(options.map(({ label }) => label));
+
 /** One step per press: a click can move focus to another button, which a held Enter would press too. */
 function ignoreHeldEnter(buttonEl: HTMLButtonElement): void {
   buttonEl.addEventListener("keydown", (event) => {
@@ -53,6 +56,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   private synced = "";
   private rows: PropertyRows[] = [];
   private addPropertyEl: HTMLButtonElement | null = null;
+  /** The name and labels that properties added to this draft were last filled with. */
+  private readonly filled = new WeakMap<DropdownProperty, { name: string; labels: string }>();
   /** The properties the last reset replaced, for "Undo reset". Kept only in memory. */
   private beforeReset: DropdownProperty[] | null = null;
 
@@ -103,6 +108,9 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
       ...this.draft.map((_property, p) => this.propertyGroup(p)),
       {
         name: "Add a property",
+        desc:
+          "Its options start as the text values your notes already have, up to the 20 most used, and at least three in total. " +
+          "Until you edit an option or close Settings, renaming the property fills them again.",
         render: (setting) => {
           setting.addButton((button) => {
             button.setButtonText("Add property").onClick(() => this.addProperty());
@@ -187,7 +195,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
         property.name = name;
         for (const other of this.rows) other.showNameProblem?.();
       });
-      nameEl.addEventListener("change", () => this.commit());
+      nameEl.addEventListener("change", () => this.commitField());
       rows.nameEl = nameEl;
       rows.showNameProblem = () => {
         const problem = propertyNameProblem(this.draft, p);
@@ -221,7 +229,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
         applySequence(property.options, id).forEach((option, i) => Object.assign(property.options[i] ?? {}, option));
         for (const row of rows.options) row.paint();
         rows.showSequence?.();
-        this.commit();
+        this.commitField();
       });
     });
   }
@@ -252,7 +260,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
         paintPill();
         for (const row of rows.options) row.showProblem();
       });
-      labelEl.addEventListener("change", () => this.commit());
+      labelEl.addEventListener("change", () => this.commitField());
     });
     // ColorComponent only reports the final pick; the preview should follow while the picker is open.
     const colorEl = setting.controlEl.createEl("input", { type: "color", attr: { "aria-label": `Color of ${position}` } });
@@ -261,7 +269,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
       paintPill();
       rows.showSequence?.();
     });
-    colorEl.addEventListener("change", () => this.commit());
+    colorEl.addEventListener("change", () => this.commitField());
     const last = property.options.length - 1;
     const row: OptionRow = {
       labelEl,
@@ -296,7 +304,9 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   }
 
   private addProperty(): void {
-    this.draft.push(newProperty(this.draft));
+    const property = newProperty(this.draft, (name) => labelsInNotes(this.app, name));
+    this.filled.set(property, { name: property.name, labels: labelsOf(property) });
+    this.draft.push(property);
     this.redraw();
     const nameEl = this.rows.at(-1)?.nameEl;
     nameEl?.focus();
@@ -384,10 +394,36 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     this.update();
   }
 
-  private commit(): void {
-    const edited = JSON.stringify(this.draft);
-    if (edited === this.synced || validateProperties(this.draft) !== null) return;
-    this.synced = edited;
+  /** Saves the draft if it's valid. Returns whether that replaced any options, which leaves their rows outdated. */
+  private commit(): boolean {
+    if (JSON.stringify(this.draft) === this.synced || validateProperties(this.draft) !== null) return false;
+    const refilled = this.draft.filter((property) => this.refill(property)).length > 0;
+    this.synced = JSON.stringify(this.draft);
     void this.host.applySettings({ properties: this.draft });
+    return refilled;
+  }
+
+  /** Gives a renamed new property the values of its new name, unless its options were edited since it was filled. */
+  private refill(property: DropdownProperty): boolean {
+    const filled = this.filled.get(property);
+    if (!filled || filled.name === property.name) return false;
+    const sequenceId = matchingSequenceId(property.options);
+    if (sequenceId === null || labelsOf(property) !== filled.labels) {
+      this.filled.delete(property);
+      return false;
+    }
+    property.options = starterOptions(labelsInNotes(this.app, property.name), sequenceId);
+    this.filled.set(property, { name: property.name, labels: labelsOf(property) });
+    return true;
+  }
+
+  /** Saves when a field is left. The rows can only be redrawn once focus has reached the next control, so it can be kept there. */
+  private commitField(): void {
+    if (!this.commit()) return;
+    setTimeout(() => {
+      const label = this.containerEl.ownerDocument.activeElement?.getAttribute("aria-label");
+      this.update();
+      if (label) this.containerEl.querySelector<HTMLElement>(`[aria-label="${label}"]`)?.focus();
+    });
   }
 }

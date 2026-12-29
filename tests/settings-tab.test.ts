@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { App } from "obsidian";
 import type DropdownPropertiesPlugin from "../src/main";
 import { DEFAULT_SETTINGS, type DropdownPropertiesSettings } from "../src/settings";
@@ -28,6 +28,9 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
       this.text = text;
     }
     addClass(): void {}
+    getAttribute(name: string): string | null {
+      return this.attributes[name] ?? null;
+    }
     setAttribute(name: string, value: string): void {
       this.attributes[name] = value;
     }
@@ -144,7 +147,15 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
     render?: (setting: FakeSetting) => void;
   }
   class FakeTab {
-    readonly containerEl = new FakeElement();
+    readonly containerEl = Object.assign(new FakeElement(), {
+      ownerDocument: {
+        get activeElement() {
+          return screen.focused;
+        },
+      },
+      querySelector: (selector: string) => screen.elements.find((el) => selector === `[aria-label="${el.attributes["aria-label"]}"]`) ?? null,
+    });
+    constructor(readonly app: unknown) {}
     update(): void {
       const definitions = (this as unknown as { getSettingDefinitions(): Definition[] }).getSettingDefinitions();
       Object.assign(screen, { elements: [], pills: [], names: [], errors: new Map(), focused: null, selected: null });
@@ -205,6 +216,12 @@ const option = (label: string, color: string) => ({ label, color });
 
 let host: { settings: DropdownPropertiesSettings; applySettings(next: DropdownPropertiesSettings): Promise<void> };
 let saves: number;
+/** The frontmatter of the vault's notes. */
+let notes: Record<string, unknown>[];
+const app = {
+  vault: { getMarkdownFiles: () => notes },
+  metadataCache: { getFileCache: (note: object) => ({ frontmatter: note }) },
+} as unknown as App;
 let tab: DropdownPropertiesSettingTab;
 const names = () => host.settings.properties.map(({ name }) => name);
 const labels = (p: number) => host.settings.properties[p]?.options.map(({ label }) => label);
@@ -219,11 +236,12 @@ function open(settings: DropdownPropertiesSettings = DEFAULT_SETTINGS): void {
       return Promise.resolve();
     },
   };
-  tab = new DropdownPropertiesSettingTab({} as App, host as unknown as DropdownPropertiesPlugin);
+  tab = new DropdownPropertiesSettingTab(app, host as unknown as DropdownPropertiesPlugin);
   tab.update();
 }
 beforeEach(() => {
   saves = 0;
+  notes = [];
   open();
 });
 
@@ -283,6 +301,73 @@ describe("properties", () => {
     enter("Name of property 1", name);
     expect(errors()).toHaveLength(1);
     expect(saves).toBe(0);
+  });
+});
+
+describe("a new property", () => {
+  const colors = (p: number) => host.settings.properties[p]?.options.map(({ color }) => color);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    notes = [{ status: "open", stage: "beta" }, { status: "done", stage: "alpha" }, { status: "open", stage: 3 }];
+    click("Add property");
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("starts with the values in the notes, in pink shades", () => {
+    expect(labels(1)).toEqual(["done", "open", "Option 3"]);
+    expect(colors(1)).toEqual(["#880e4f", "#fa206c", "#ffbad2"]);
+    expect(pillColors().slice(6)).toEqual(["#880e4f", "#fa206c", "#ffbad2"]);
+  });
+
+  it("takes the values of each new name, saved once, in the sequence picked for it", () => {
+    enter("Color sequence of property 2", "dusty-rose");
+    saves = 0;
+    enter("Name of property 2", "stage");
+    expect(saves).toBe(1);
+    expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
+    expect(colors(1)).toEqual(["#6e2c46", "#c67389", "#f5ccd8"]);
+
+    enter("Name of property 2", "elsewhere");
+    expect(labels(1)).toEqual(["Option 1", "Option 2", "Option 3"]);
+    enter("Name of property 2", "status");
+    expect(labels(1)).toEqual(["done", "open", "Option 3"]);
+  });
+
+  it("shows those values once the name is left, with focus where it went", () => {
+    enter("Name of property 2", "stage");
+    control("Delete property 2").focus();
+    vi.runAllTimers();
+    expect(control("Label of option 1 of property 2").value).toBe("alpha");
+    expect(screen.focused).toBe(control("Delete property 2"));
+  });
+
+  it("takes the values of a name still being typed when Settings closes", () => {
+    type("Name of property 2", "stage");
+    tab.hide();
+    expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
+  });
+
+  it.each<[string, () => void]>([
+    ["renamed", () => enter("Label of option 1 of property 2", "finished")],
+    ["recolored", () => enter("Color of option 1 of property 2", "#00ff00")],
+    ["moved", () => click("Move option 1 of property 2 down")],
+    ["deleted", () => click("Delete option 1 of property 2")],
+    ["added", () => click("Add option to property 2")],
+  ])("keeps its options when it's renamed after one was %s", (_what, edit) => {
+    edit();
+    const kept = structuredClone(host.settings.properties[1]?.options);
+    enter("Name of property 2", "stage");
+    enter("Name of property 2", "elsewhere");
+    expect(host.settings.properties[1]).toEqual({ name: "elsewhere", options: kept });
+  });
+
+  it("keeps its options when it's renamed after Settings was closed", async () => {
+    tab.hide();
+    await Promise.resolve();
+    enter("Name of property 2", "stage");
+    expect(labels(1)).toEqual(["done", "open", "Option 3"]);
   });
 });
 
