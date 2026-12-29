@@ -341,6 +341,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   }
 
   private addOption(p: number): void {
+    this.commit();
     const options = this.draft[p]?.options;
     if (!options) return;
     options.push(newOption(options));
@@ -351,6 +352,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   }
 
   private deleteOption(p: number, option: DropdownOption): void {
+    this.commit();
     const options = this.draft[p]?.options;
     if (!options || options.length <= 1) return;
     const i = options.indexOf(option);
@@ -361,6 +363,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
   }
 
   private moveOption(p: number, option: DropdownOption, offset: -1 | 1): void {
+    this.commit();
     const property = this.draft[p];
     if (!property) return;
     const i = property.options.indexOf(option);
@@ -427,7 +430,10 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     if (label) this.containerEl.querySelector<HTMLElement>(`[aria-label="${label}"]`)?.focus();
   }
 
-  /** Saves the draft if it's valid, with the values of each new name. */
+  /**
+   * Saves the draft if it's valid, with the values of each new name. The option buttons call it first,
+   * because on a phone or tablet a tap can come before the field in use reports its change.
+   */
   private commit(): void {
     if (JSON.stringify(this.draft) === this.synced || validateProperties(this.draft) !== null) return;
     for (const property of this.draft) this.refill(property);
@@ -456,19 +462,18 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     this.showRefilled();
   }
 
-  /** Keeps a pressed button on screen until it's released, here or anywhere else. */
+  /** Keeps a pressed button on screen until it's released, or until its window can't tell anymore. */
   private holdRedraw(): void {
-    const { ownerDocument } = this.containerEl;
+    const { win } = this.containerEl;
+    const events = ["pointerup", "pointercancel", "blur"];
     this.pressing = true;
     const release = (): void => {
-      ownerDocument.removeEventListener("pointerup", release);
-      ownerDocument.removeEventListener("pointercancel", release);
+      for (const event of events) win.removeEventListener(event, release);
       this.pressing = false;
       // Waits for a timer, so the click comes first.
       this.showRefilled();
     };
-    ownerDocument.addEventListener("pointerup", release);
-    ownerDocument.addEventListener("pointercancel", release);
+    for (const event of events) win.addEventListener(event, release);
   }
 
   /**

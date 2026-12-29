@@ -148,11 +148,12 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
   }
   class FakeTab {
     readonly containerEl = Object.assign(new FakeElement(), {
-      ownerDocument: new (class extends EventTarget {
+      win: new EventTarget(),
+      ownerDocument: {
         get activeElement() {
           return screen.focused;
-        }
-      })(),
+        },
+      },
       contains: (el: FakeElement | null) => el !== null && screen.elements.includes(el),
       querySelector: (selector: string) => screen.elements.find((el) => selector === `[aria-label="${el.attributes["aria-label"]}"]`) ?? null,
     });
@@ -203,7 +204,7 @@ function hold(label: string): () => void {
   Object.defineProperty(down, "target", { value: { closest: () => held } });
   tab.containerEl.dispatchEvent(down);
   return () => {
-    tab.containerEl.ownerDocument.dispatchEvent(new Event("pointerup"));
+    tab.containerEl.win.dispatchEvent(new Event("pointerup"));
     if (screen.elements.includes(held)) held.dispatchEvent(new Event("click"));
   };
 }
@@ -456,13 +457,19 @@ describe("a new property", () => {
     expect(host.settings.properties[1]).toEqual({ name: "elsewhere", options: kept });
   });
 
-  it.each([
-    ["Add option to property 2", ["alpha", "beta", "Option 3", "New option"]],
-    ["Delete option 1 of property 2", ["alpha", "beta", "Option 3"]],
-    ["Move option 1 of property 2 down", ["alpha", "beta", "Option 3"]],
-    ["Delete option 1 of property 1", ["alpha", "beta", "Option 3"]],
-  ])("takes the values of a name only just left when %j is pressed", (button, expected) => {
-    enter("Name of property 2", "stage");
+  it.each(
+    [
+      { button: "Add option to property 2", expected: ["alpha", "beta", "Option 3", "New option"] },
+      { button: "Delete option 1 of property 2", expected: ["alpha", "beta", "Option 3"] },
+      { button: "Move option 1 of property 2 down", expected: ["alpha", "beta", "Option 3"] },
+      { button: "Delete option 1 of property 1", expected: ["alpha", "beta", "Option 3"] },
+    ].flatMap((row) => [
+      { ...row, when: "only just left", edit: enter },
+      // On a phone or tablet, a tap can come before the field's change event.
+      { ...row, when: "still in use", edit: type },
+    ]),
+  )("takes the values of a name $when when '$button' is pressed", ({ button, expected, edit }) => {
+    edit("Name of property 2", "stage");
     click(button);
     vi.runAllTimers();
     expect(labels(1)).toEqual(expected);
@@ -480,12 +487,12 @@ describe("a new property", () => {
     expect(screen.focused).toBe(control("Label of option 4 of property 2"));
   });
 
-  it("shows the new options after a press that ends off its button", () => {
+  it.each(["pointercancel", "blur"])("shows the new options after a press that ends with %s", (end) => {
     enter("Name of property 2", "stage");
     hold("Add option to property 2");
     vi.runAllTimers();
     expect(control("Label of option 1 of property 2").value).toBe("done");
-    tab.containerEl.ownerDocument.dispatchEvent(new Event("pointercancel"));
+    tab.containerEl.win.dispatchEvent(new Event(end));
     vi.runAllTimers();
     expect(control("Label of option 1 of property 2").value).toBe("alpha");
     expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);

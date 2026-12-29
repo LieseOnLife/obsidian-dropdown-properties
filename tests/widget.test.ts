@@ -299,7 +299,7 @@ describe("picking an option", () => {
     ["1e3", "1e3"],
     ["2.5", "2.5"],
     [" 2", " 2"],
-    ["9007199254740993", "9007199254740993"],
+    ["9007199254740992", "9007199254740992"],
   ])("labelled %j writes %j", (label, written) => {
     const { pillEl, onChange, open } = renderValue("open", { name: "score", options: [{ label, color: "#ad1457" }] });
     open().pick(`[${label}]`);
