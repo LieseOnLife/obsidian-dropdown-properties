@@ -398,6 +398,15 @@ describe("settingsFromData", () => {
     expect(settingsFromData(saved("yes"))).toEqual(DEFAULT_SETTINGS);
   });
 
+  it("keeps labels in brackets that were saved as text and can't be saved now, which still match that text", () => {
+    const options = ["[a,,b]", "[]", "[a,b]", "[a, b]"].map((label) => ({ ...now, label }));
+    const saved = { properties: [...named("priority"), { name: "status", options }] };
+    expect(settingsFromData(saved)).toEqual(saved);
+    expect(validateProperties(saved.properties)).toBe("Remove empty items inside […].");
+    expect(matchOption("[a,,b]", options)).toMatchObject({ kind: "option", index: 0 });
+    expect(matchOption("[]", options)).toMatchObject({ kind: "option", index: 1 });
+  });
+
   it("keeps an empty list, so removing every property survives a restart", () => {
     expect(settingsFromData({ properties: [] })).toEqual({ properties: [] });
   });

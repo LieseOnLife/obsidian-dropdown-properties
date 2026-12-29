@@ -8,10 +8,10 @@ export const DEFAULT_SETTINGS: DropdownPropertiesSettings = {
   properties: [{ name: "priority", options: DEFAULT_PRIORITY_OPTIONS.map((option) => ({ ...option })) }],
 };
 
-/** Settings from saved `data.json`, falling back to the defaults unless every saved property is valid. No properties is valid. */
+/** Settings from saved `data.json`, falling back to the defaults unless every saved property can be used. No properties is fine. */
 export function settingsFromData(data: unknown): DropdownPropertiesSettings {
   const properties = (data as { properties?: unknown } | null)?.properties;
-  if (Array.isArray(properties) && properties.every(isDropdownProperty) && validateProperties(properties) === null) {
+  if (Array.isArray(properties) && properties.every(isDropdownProperty) && validateProperties(properties, true) === null) {
     return {
       properties: properties.map(({ name, options, multi }) => ({
         name,

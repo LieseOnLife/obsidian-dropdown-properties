@@ -153,6 +153,9 @@ class FakeElement extends EventTarget {
   setText(text: string): void {
     this.text = text;
   }
+  removeAttribute(name: "title"): void {
+    this[name] = "";
+  }
   getBoundingClientRect() {
     return { left: 0, bottom: 0 };
   }
@@ -204,10 +207,19 @@ function appWith({ Text, Checkbox }: Omit<ResultClasses, "Base">) {
     },
     trigger,
   };
-  const app = { metadataTypeManager: manager, workspace: { on: () => ({}), offref: () => {} } } as unknown as App;
+  /** The Properties rows of an open note. */
+  const rows: { valueEl: FakeElement; entry: { value: unknown } }[] = [];
+  const views = [{}, { metadataEditor: { rendered: rows } }];
+  const workspace = {
+    on: () => ({}),
+    offref: () => {},
+    iterateAllLeaves: (visit: (leaf: object) => void) => views.forEach((view) => visit({ view })),
+  };
+  const app = { metadataTypeManager: manager, workspace } as unknown as App;
   const widgetFor = (value: unknown, key = "priority") => manager.getTypeInfo(key, value).inferred;
   return {
     app,
+    rows,
     manager,
     widgetFor,
     typeOf: (value: unknown, key?: string) => widgetFor(value, key).type,
@@ -357,6 +369,7 @@ describe("a property with multiple values", () => {
     expect(shown(pillEl)).toEqual(["option product", "unknown ops", "option eng", 'unknown ""']);
     expect(pillEl.children.map(({ styles }) => styles["--dropdown-bg"])).toEqual(["#f8bbd0", undefined, "#ad1457", undefined]);
     expect(pillEl.title).toBe("teams: product, ops, eng, . Click to change.");
+    expect(pillEl.children.map(({ title }) => title)).toEqual(["", "", "", ""]);
   });
 
   it("switches between one empty pill and a list of pills, leaving nothing of the other", () => {
@@ -385,6 +398,18 @@ describe("a property with multiple values", () => {
     open().pick("Clear");
     expect(onChange).toHaveBeenLastCalledWith(null);
     expect(pillEl.dataset.dropdownKind).toBe("empty");
+  });
+
+  it("toggles the row's current list when Obsidian kept a focused pill after the note changed", () => {
+    const app = appWith(results());
+    install(app.app, teams);
+    const el = new FakeElement();
+    const { pillEl, onChange, open } = renderInto(el, app, ["eng"], "teams");
+    app.rows.push({ valueEl: new FakeElement(), entry: { value: ["other row"] } }, { valueEl: el, entry: { value: ["eng", "ops"] } });
+    const menu = open();
+    expect(shown(pillEl)).toEqual(["option eng", "unknown ops"]);
+    menu.pick("[design]");
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(["eng", "ops", "design"]);
   });
 
   it("writes null when the last option is turned off", () => {

@@ -94,7 +94,7 @@ function matchLabel(value: unknown, label: string | null, labels: readonly strin
 export function matchOption(value: unknown, options: readonly DropdownOption[]): OptionMatch {
   if (isEmpty(value)) return { kind: "empty" };
   const scalar = labelOf(value);
-  const label = scalar !== null && isListLabel(scalar) ? null : (scalar ?? formatPresetList(value));
+  const label = scalar !== null && parsePresetList(scalar) ? null : (scalar ?? formatPresetList(value));
   return matchLabel(value, label, options.map((option) => singleChoiceKey(option.label)), options);
 }
 
@@ -137,25 +137,31 @@ export function isDropdownProperty(value: unknown): value is DropdownProperty {
   return typeof name === "string" && name !== "" && Array.isArray(options) && options.every(isDropdownOption);
 }
 
-/** Why the option at `index` can't be saved as part of `options`, or null. Labels are compared like the values in notes are. */
-export function optionProblem(options: readonly DropdownOption[], index: number, multi = false): string | null {
+/**
+ * Why the option at `index` can't be saved as part of `options`, or null. Labels are compared like the values in notes are.
+ * With `loading`, `[…]` labels count as any other text: versions without lists could save ones that aren't valid now.
+ */
+export function optionProblem(options: readonly DropdownOption[], index: number, multi = false, loading = false): string | null {
   const option = options[index];
   if (!option) return "There is no such option.";
   if (option.label.trim() === "") return "Enter a label.";
-  if (multi && isListLabel(option.label)) return "Add each item as its own option, without the brackets.";
-  const listProblem = presetListProblem(option.label);
-  if (listProblem !== null) return listProblem;
-  const key = singleChoiceKey(option.label);
-  if (options.some((other, i) => i !== index && singleChoiceKey(other.label) === key)) return "Another option already has this label.";
+  if (!loading) {
+    if (multi && isListLabel(option.label)) return "Add each item as its own option, without the brackets.";
+    const listProblem = presetListProblem(option.label);
+    if (listProblem !== null) return listProblem;
+  }
+  const keyOf = loading ? (label: string) => label : singleChoiceKey;
+  const key = keyOf(option.label);
+  if (options.some((other, i) => i !== index && keyOf(other.label) === key)) return "Another option already has this label.";
   if (!HEX_COLOR.test(option.color)) return "Pick a color.";
   return null;
 }
 
 /** The first reason `options` can't be saved, or null if the list is valid. */
-export function validateOptions(options: readonly DropdownOption[], multi = false): string | null {
+export function validateOptions(options: readonly DropdownOption[], multi = false, loading = false): string | null {
   if (options.length === 0) return "Keep at least one option.";
   for (let index = 0; index < options.length; index++) {
-    const problem = optionProblem(options, index, multi);
+    const problem = optionProblem(options, index, multi, loading);
     if (problem !== null) return problem;
   }
   return null;
@@ -173,10 +179,13 @@ export function propertyNameProblem(properties: readonly DropdownProperty[], ind
   return null;
 }
 
-/** The first reason `properties` can't be saved, or null if the list is valid. An empty list is valid: no property gets a pill. */
-export function validateProperties(properties: readonly DropdownProperty[]): string | null {
+/**
+ * The first reason `properties` can't be saved, or with `loading` can't be used, or null if the list is valid.
+ * An empty list is valid: no property gets a pill.
+ */
+export function validateProperties(properties: readonly DropdownProperty[], loading = false): string | null {
   for (const [index, { options, multi }] of properties.entries()) {
-    const problem = propertyNameProblem(properties, index) ?? validateOptions(options, multi);
+    const problem = propertyNameProblem(properties, index) ?? validateOptions(options, multi, loading);
     if (problem !== null) return problem;
   }
   return null;

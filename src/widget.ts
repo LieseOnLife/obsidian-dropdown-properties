@@ -56,6 +56,11 @@ interface RenderedWidget {
   finishPopoverEdit(): void;
 }
 
+/** The parts of a note view that lead to the current values of its Properties rows. */
+interface NoteView {
+  metadataEditor?: { rendered?: { valueEl: HTMLElement; entry: { value: unknown } }[] };
+}
+
 /** Methods of a built-in render result that our pill has, or that only the built-in classes call. */
 const KNOWN_RESULT_METHODS: Partial<Record<keyof RenderedWidget | "onFocus", true>> = {
   focus: true,
@@ -226,7 +231,12 @@ function renderPillList(el: HTMLElement, matches: readonly ItemMatch[], { name, 
   el.style.removeProperty("--dropdown-fg");
   const items = matches.map((match) => (match.kind === "option" ? match.option.label : match.raw));
   el.title = `${name}: ${describeRaw(items)}. Click to change.`;
-  for (const match of matches) renderPill(el.createSpan(), match, name, options);
+  for (const match of matches) {
+    const itemEl = el.createSpan();
+    renderPill(itemEl, match, name, options);
+    // The list's own tooltip names every item, also those that a Bases cell cuts off.
+    itemEl.removeAttribute("title");
+  }
 }
 
 class DropdownPill implements RenderedWidget {
@@ -317,8 +327,20 @@ class DropdownPill implements RenderedWidget {
     menu?.hide();
   }
 
+  /**
+   * Obsidian doesn't redraw a Properties row that has focus when sync, another pane or another note in the
+   * same tab changes its value, but the row knows the new one. Without it, a toggle would undo that change.
+   */
+  private readRow(): void {
+    this.host.app.workspace.iterateAllLeaves(({ view }) => {
+      const row = (view as NoteView).metadataEditor?.rendered?.find(({ valueEl }) => valueEl === this.containerEl);
+      if (row && row.entry.value !== this.value) this.setValue(row.entry.value);
+    });
+  }
+
   private openMenu(): void {
     this.closeMenu();
+    this.readRow();
     const { property } = this;
     if (!property) return;
     openedPills.add(this);
