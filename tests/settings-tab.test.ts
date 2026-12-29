@@ -209,6 +209,7 @@ function open(settings: DropdownPropertiesSettings = DEFAULT_SETTINGS): void {
     applySettings: (next) => {
       saves++;
       host.settings = structuredClone(next);
+      tab.settingsChanged();
       return Promise.resolve();
     },
   };
@@ -295,6 +296,8 @@ describe("color sequences", () => {
     expect(control("Custom").hidden).toBe(false);
     expect(pillColors()[0]).toBe("#00ff00");
     expect(saves).toBe(0);
+    enter("Color of option 1 of property 1", "#00ff00");
+    expect(host.settings.properties[0]?.options[0]?.color).toBe("#00ff00");
 
     enter("Color of option 1 of property 1", "#ad1457");
     expect(control("Color sequence of property 1").value).toBe("classic-pink");
@@ -398,6 +401,27 @@ describe("leaving the tab", () => {
     expect(names()).toEqual(["area"]);
     expect(control("Name of property 1").value).toBe("area");
   });
+});
+
+it("shows settings that something else changed at once, so the next edit keeps them", () => {
+  click("Add property");
+  const [priority, status] = structuredClone(host.settings.properties);
+  if (!priority || !status) throw new Error("expected two properties");
+  status.options = [option("Open", "#111111")];
+  void host.applySettings({ properties: [priority, status] });
+  expect(control("Label of option 1 of property 2").value).toBe("Open");
+
+  click("Add option to property 1");
+  expect(labels(0)).toHaveLength(7);
+  expect(labels(1)).toEqual(["Open"]);
+});
+
+it("keeps unsaved edits when something else changes the settings", () => {
+  enter("Name of property 1", "");
+  void host.applySettings({ properties: [] });
+  expect(control("Name of property 1").value).toBe("");
+  enter("Name of property 1", "stage");
+  expect(names()).toEqual(["stage"]);
 });
 
 it("shows settings that something else changed when it redraws, unless there are unsaved edits", () => {

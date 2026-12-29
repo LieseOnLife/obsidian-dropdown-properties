@@ -8,6 +8,7 @@ const keysOf = ({ properties }: DropdownPropertiesSettings): Set<string> =>
 
 export default class DropdownPropertiesPlugin extends Plugin {
   override settings: DropdownPropertiesSettings = structuredClone(DEFAULT_SETTINGS);
+  private settingTab: DropdownPropertiesSettingTab | null = null;
   private saveWarning: Notice | null = null;
   /** Counts saves, so only the latest one reports whether it worked. */
   private saveSequence = 0;
@@ -21,7 +22,8 @@ export default class DropdownPropertiesPlugin extends Plugin {
       this.saveWarning?.hide();
       this.saveWarning = null;
     });
-    this.addSettingTab(new DropdownPropertiesSettingTab(this.app, this));
+    this.settingTab = new DropdownPropertiesSettingTab(this.app, this);
+    this.addSettingTab(this.settingTab);
   }
 
   async loadSettings(): Promise<void> {
@@ -41,6 +43,7 @@ export default class DropdownPropertiesPlugin extends Plugin {
     const save = ++this.saveSequence;
     refreshWidgets();
     notifyPropertyKeysChanged(this.app, [...before, ...after].filter((key) => before.has(key) !== after.has(key)));
+    this.settingTab?.settingsChanged();
 
     await this.saveData(this.settings);
     const saved: unknown = await this.loadData();

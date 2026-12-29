@@ -67,10 +67,18 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     this.synced = JSON.stringify(this.draft);
   }
 
+  /** Whether something else changed the settings and no unsaved edit here outranks that. */
+  private get outdated(): boolean {
+    return JSON.stringify(this.draft) === this.synced && JSON.stringify(this.host.settings.properties) !== this.synced;
+  }
+
+  /** Redraws outdated rows at once, so the next click here can't save old settings over newer ones. */
+  settingsChanged(): void {
+    if (this.outdated) this.update();
+  }
+
   override getSettingDefinitions(): SettingDefinitionItem[] {
-    // Something else may have changed the settings; only edits made here outrank that.
-    const edited = JSON.stringify(this.draft) !== this.synced;
-    if (!edited && JSON.stringify(this.host.settings.properties) !== this.synced) this.loadDraft();
+    if (this.outdated) this.loadDraft();
     this.rows = this.draft.map((property, p) => {
       const rows = this.rows[p] ?? { options: [] };
       rows.options.length = property.options.length;
