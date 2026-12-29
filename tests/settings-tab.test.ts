@@ -19,6 +19,8 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
     value = "";
     disabled = false;
     hidden = false;
+    /** The values a dropdown offers. */
+    readonly choices: string[] = [];
     empty(): void {
       this.text = "";
     }
@@ -35,17 +37,21 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
     createSpan(): FakeElement {
       return (screen.pills[screen.pills.length] = new FakeElement());
     }
-    createEl(_tag: string, { attr = {}, text = "" }: { attr?: Record<string, string>; text?: string }): FakeElement {
+    createEl(tag: string, { attr = {}, text = "", value = "" }: { attr?: Record<string, string>; text?: string; value?: string }): FakeElement {
       const el = new FakeElement();
       Object.assign(el.attributes, attr);
       el.text = text;
+      el.value = value;
+      if (tag === "option") this.choices.push(value);
       screen.elements.push(el);
       return el;
     }
     focus(): void {
       screen.focused = this;
     }
-    select(): void {}
+    select(): void {
+      screen.selected = this;
+    }
   }
   const screen = {
     elements: [] as FakeElement[],
@@ -53,6 +59,7 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
     names: [] as string[],
     errors: new Map<object, string>(),
     focused: null as FakeElement | null,
+    selected: null as FakeElement | null,
     modal: null as FakeModal | null,
   };
   class FakeButton {
@@ -80,20 +87,30 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
       return this;
     }
   }
-  /** A text input or a dropdown. */
-  class FakeInput {
+  class FakeText {
     readonly inputEl = new FakeElement().createEl("input", {});
-    readonly selectEl = this.inputEl;
-    constructor(private readonly event: string) {}
-    addOption(): this {
-      return this;
-    }
     setValue(value: string): this {
       this.inputEl.value = value;
       return this;
     }
     onChange(callback: (value: string) => void): this {
-      this.inputEl.addEventListener(this.event, () => callback(this.inputEl.value));
+      this.inputEl.addEventListener("input", () => callback(this.inputEl.value));
+      return this;
+    }
+  }
+  class FakeDropdown {
+    readonly selectEl = new FakeElement().createEl("select", {});
+    addOption(value: string): this {
+      this.selectEl.choices.push(value);
+      return this;
+    }
+    /** Like a real `<select>`, shows nothing for a value it doesn't offer. */
+    setValue(value: string): this {
+      this.selectEl.value = this.selectEl.choices.includes(value) ? value : "";
+      return this;
+    }
+    onChange(callback: (value: string) => void): this {
+      this.selectEl.addEventListener("change", () => callback(this.selectEl.value));
       return this;
     }
   }
@@ -103,12 +120,12 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
     setClass(): this {
       return this;
     }
-    addText(build: (text: FakeInput) => void): this {
-      build(new FakeInput("input"));
+    addText(build: (text: FakeText) => void): this {
+      build(new FakeText());
       return this;
     }
-    addDropdown(build: (dropdown: FakeInput) => void): this {
-      build(new FakeInput("change"));
+    addDropdown(build: (dropdown: FakeDropdown) => void): this {
+      build(new FakeDropdown());
       return this;
     }
     addButton(build: (button: FakeButton) => void): this {
@@ -129,7 +146,7 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
   class FakeTab {
     update(): void {
       const definitions = (this as unknown as { getSettingDefinitions(): Definition[] }).getSettingDefinitions();
-      Object.assign(screen, { elements: [], pills: [], names: [], errors: new Map(), focused: null });
+      Object.assign(screen, { elements: [], pills: [], names: [], errors: new Map(), focused: null, selected: null });
       for (const { name, render } of definitions.flatMap((definition) => definition.items ?? [definition])) {
         screen.names.push(name ?? "");
         render?.(new FakeSetting());
@@ -210,13 +227,24 @@ describe("properties", () => {
     expect(control("Color sequence of property 1").value).toBe("classic-pink");
     expect(control("Color sequence of property 2").value).toBe("hot-magenta");
     expect(screen.focused).toBe(control("Name of property 2"));
+    expect(screen.selected).toBe(control("Name of property 2"));
   });
 
-  it("renames one once the field is left", () => {
+  it("renames one once the field is left, and back", () => {
     type("Name of property 1", "stage");
     expect(saves).toBe(0);
     enter("Name of property 1", "stage");
     expect(names()).toEqual(["stage"]);
+    enter("Name of property 1", "priority");
+    expect(names()).toEqual(["priority"]);
+  });
+
+  it("reset replaces settings that something else changed while the tab showed the defaults", () => {
+    click("Reset to defaults");
+    host.settings = { properties: [{ name: "area", options: [option("A", "#111111")] }] };
+    screen.modal?.confirm.buttonEl.dispatchEvent(new Event("click"));
+    expect(host.settings).toEqual(DEFAULT_SETTINGS);
+    expect(control("Name of property 1").value).toBe("priority");
   });
 
   it("deletes the last one, and reset brings back the default after a confirmation", () => {
@@ -273,6 +301,20 @@ describe("color sequences", () => {
     expect(control("Custom").hidden).toBe(true);
   });
 
+  it("follow added, deleted and moved options", () => {
+    const sequence = () => control("Color sequence of property 1").value;
+    click("Move option 1 of property 1 down");
+    expect(sequence()).toBe("custom");
+    click("Move option 2 of property 1 up");
+    expect(sequence()).toBe("classic-pink");
+    click("Delete option 6 of property 1");
+    expect(sequence()).toBe("custom");
+    enter("Color sequence of property 1", "hot-magenta");
+    expect(sequence()).toBe("hot-magenta");
+    click("Add option to property 1");
+    expect(sequence()).toBe("custom");
+  });
+
   it("keep later edits: a label typed after a recolor is saved with the new color", () => {
     enter("Color sequence of property 1", "coral-blossom");
     enter("Label of option 1 of property 1", "Now");
@@ -289,6 +331,7 @@ describe("options", () => {
     click("Add option to property 2");
     expect(labels(1)).toEqual(["S", "L", "New option"]);
     expect(screen.focused).toBe(control("Label of option 3 of property 2"));
+    expect(screen.selected).toBe(control("Label of option 3 of property 2"));
 
     click("Move option 3 of property 2 up");
     expect(labels(1)).toEqual(["S", "New option", "L"]);
@@ -303,6 +346,19 @@ describe("options", () => {
     expect(control("Delete option 1 of property 2").disabled).toBe(true);
     expect(labels(0)).toHaveLength(6);
   });
+
+  it.each(["Move option 1 of property 2 down", "Delete option 1 of property 2", "Add property"])(
+    "ignore a held Enter on %j, which would press again after focus moves",
+    (label) => {
+      const press = (repeat: boolean) => {
+        const event = Object.assign(new Event("keydown", { cancelable: true }), { key: "Enter", repeat });
+        control(label).dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      expect(press(false)).toBe(false);
+      expect(press(true)).toBe(true);
+    },
+  );
 
   it("with a blank or duplicate label block every save until fixed", () => {
     enter("Label of option 1 of property 2", "L");

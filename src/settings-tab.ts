@@ -336,6 +336,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
           .setButtonText("Reset to defaults")
           .setDestructive()
           .onClick(() => {
+            // Something else may have changed the settings since the draft was loaded; reset replaces those too.
+            this.synced = JSON.stringify(this.host.settings.properties);
             this.draft = structuredClone(DEFAULT_SETTINGS.properties);
             this.redraw();
           }),
