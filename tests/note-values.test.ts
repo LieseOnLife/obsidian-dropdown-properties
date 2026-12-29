@@ -20,17 +20,16 @@ describe("labelsInNotes", () => {
     expect(labelsInNotes(status("10 - Low", "2 - High", "1 - Top"), "status")).toEqual(["1 - Top", "2 - High", "10 - Low"]);
   });
 
-  it("leaves out values that no label can match", () => {
-    expect(labelsInNotes(status("", "  ", null, 2, true, ["open"], { a: "b" }), "status")).toEqual([]);
+  it("leaves out values that no label can match or show", () => {
+    expect(labelsInNotes(status("", "  ", null, 2, true, ["open"], { a: "b" }, "In\nprogress", "open\n"), "status")).toEqual([]);
   });
 
   it("matches the property name in any letter case, like the pills do", () => {
     expect(labelsInNotes(vault(undefined, { Status: "a" }, { STATUS: "b" }, { stat: "c" }), "status")).toEqual(["a", "b"]);
   });
 
-  it("keeps the 20 most used values", () => {
-    const rare = Array.from({ length: 25 }, (_, i) => `rare ${i + 1}`);
-    const labels = labelsInNotes(status(...rare, "z", "z"), "status");
-    expect(labels).toEqual([...rare.slice(0, 19), "z"]);
+  it("keeps every value, however many there are", () => {
+    const values = Array.from({ length: 60 }, (_, i) => `value ${i + 1}`);
+    expect(labelsInNotes(status(...values), "status")).toEqual(values);
   });
 });

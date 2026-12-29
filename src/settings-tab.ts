@@ -109,7 +109,7 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
       {
         name: "Add a property",
         desc:
-          "Its options start as the text values your notes already have, up to the 20 most used, and at least three in total. " +
+          "Its options start as the text values your notes already have, topped up to at least three. " +
           "Until you edit an option or close Settings, renaming the property fills them again.",
         render: (setting) => {
           setting.addButton((button) => {
@@ -266,6 +266,8 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     const colorEl = setting.controlEl.createEl("input", { type: "color", attr: { "aria-label": `Color of ${position}` } });
     colorEl.addEventListener("input", () => {
       option.color = colorEl.value;
+      // Colors picked by hand can match another sequence, so they don't show that this was edited.
+      this.filled.delete(property);
       paintPill();
       rows.showSequence?.();
     });
@@ -417,10 +419,17 @@ export class DropdownPropertiesSettingTab extends PluginSettingTab {
     return true;
   }
 
-  /** Saves when a field is left. The rows can only be redrawn once focus has reached the next control, so it can be kept there. */
+  /**
+   * Saves when a field is left. Filling a renamed property redraws its rows, so that waits until focus has reached
+   * the next control and can be kept there. Anything typed before then counts as an edit and prevents the filling.
+   */
   private commitField(): void {
-    if (!this.commit()) return;
+    if (!this.draft.some((property) => (this.filled.get(property)?.name ?? property.name) !== property.name)) {
+      this.commit();
+      return;
+    }
     setTimeout(() => {
+      if (!this.commit()) return;
       const label = this.containerEl.ownerDocument.activeElement?.getAttribute("aria-label");
       this.update();
       if (label) this.containerEl.querySelector<HTMLElement>(`[aria-label="${label}"]`)?.focus();

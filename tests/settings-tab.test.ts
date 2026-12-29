@@ -286,6 +286,7 @@ describe("properties", () => {
   });
 
   it("marks both of two equal names, and clears both when one changes", () => {
+    vi.useFakeTimers();
     click("Add property");
     enter("Name of property 2", "PRIORITY");
     expect(errors()).toEqual(Array(2).fill("Another property already has this name."));
@@ -294,7 +295,10 @@ describe("properties", () => {
 
     enter("Name of property 1", "area");
     expect(errors()).toEqual([]);
+    // The property just added was renamed too, so saving waits for its rows to be filled again.
+    vi.runAllTimers();
     expect(names()).toEqual(["area", "PRIORITY"]);
+    vi.useRealTimers();
   });
 
   it.each(["", "  ", " stage"])("doesn't save the name %j", (name) => {
@@ -306,6 +310,10 @@ describe("properties", () => {
 
 describe("a new property", () => {
   const colors = (p: number) => host.settings.properties[p]?.options.map(({ color }) => color);
+  const rename = (name: string) => {
+    enter("Name of property 2", name);
+    vi.runAllTimers();
+  };
   beforeEach(() => {
     vi.useFakeTimers();
     notes = [{ status: "open", stage: "beta" }, { status: "done", stage: "alpha" }, { status: "open", stage: 3 }];
@@ -324,14 +332,14 @@ describe("a new property", () => {
   it("takes the values of each new name, saved once, in the sequence picked for it", () => {
     enter("Color sequence of property 2", "dusty-rose");
     saves = 0;
-    enter("Name of property 2", "stage");
+    rename("stage");
     expect(saves).toBe(1);
     expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
     expect(colors(1)).toEqual(["#6e2c46", "#c67389", "#f5ccd8"]);
 
-    enter("Name of property 2", "elsewhere");
+    rename("elsewhere");
     expect(labels(1)).toEqual(["Option 1", "Option 2", "Option 3"]);
-    enter("Name of property 2", "status");
+    rename("status");
     expect(labels(1)).toEqual(["done", "open", "Option 3"]);
   });
 
@@ -343,30 +351,54 @@ describe("a new property", () => {
     expect(screen.focused).toBe(control("Delete property 2"));
   });
 
-  it("takes the values of a name still being typed when Settings closes", () => {
-    type("Name of property 2", "stage");
+  it.each<[string, () => void]>([
+    ["still being typed", () => type("Name of property 2", "stage")],
+    ["only just left", () => enter("Name of property 2", "stage")],
+  ])("takes the values of a name %s when Settings closes, saved once", (_what, edit) => {
+    edit();
+    saves = 0;
     tab.hide();
+    vi.runAllTimers();
+    expect(saves).toBe(1);
     expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
+  });
+
+  it.each<[string, string, string]>([
+    ["label", "Label of option 1 of property 2", "finished"],
+    ["color", "Color of option 1 of property 2", "#00ff00"],
+  ])("keeps a %s typed right after the name is left, before the rows are redrawn", (_what, field, value) => {
+    enter("Name of property 2", "stage");
+    type(field, value);
+    vi.runAllTimers();
+    enter(field, value);
+    expect(names()).toEqual(["priority", "stage"]);
+    expect(labels(1)?.slice(1)).toEqual(["open", "Option 3"]);
+    expect(control(field).value).toBe(value);
+    expect([labels(1)?.[0], colors(1)?.[0]]).toContain(value);
   });
 
   it.each<[string, () => void]>([
     ["renamed", () => enter("Label of option 1 of property 2", "finished")],
     ["recolored", () => enter("Color of option 1 of property 2", "#00ff00")],
+    [
+      "recolored by hand like another sequence",
+      () => ["#6e2c46", "#c67389", "#f5ccd8"].forEach((color, i) => enter(`Color of option ${i + 1} of property 2`, color)),
+    ],
     ["moved", () => click("Move option 1 of property 2 down")],
     ["deleted", () => click("Delete option 1 of property 2")],
     ["added", () => click("Add option to property 2")],
   ])("keeps its options when it's renamed after one was %s", (_what, edit) => {
     edit();
     const kept = structuredClone(host.settings.properties[1]?.options);
-    enter("Name of property 2", "stage");
-    enter("Name of property 2", "elsewhere");
+    rename("stage");
+    rename("elsewhere");
     expect(host.settings.properties[1]).toEqual({ name: "elsewhere", options: kept });
   });
 
   it("keeps its options when it's renamed after Settings was closed", async () => {
     tab.hide();
     await Promise.resolve();
-    enter("Name of property 2", "stage");
+    rename("stage");
     expect(labels(1)).toEqual(["done", "open", "Option 3"]);
   });
 });
