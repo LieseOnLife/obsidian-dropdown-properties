@@ -1,5 +1,5 @@
 import { Menu, Notice, type App, type EventRef } from "obsidian";
-import { describeRaw, matchOption, textColorFor, type DropdownOption, type DropdownProperty, type OptionMatch } from "./options";
+import { describeRaw, matchOption, textColorFor, valueOf, type DropdownOption, type DropdownProperty, type OptionMatch } from "./options";
 import { findProperty, type DropdownPropertiesSettings } from "./settings";
 
 /**
@@ -306,7 +306,7 @@ class DropdownPill implements RenderedWidget {
     });
     // The Properties panel's onChange writes to whichever file the leaf shows now, so a menu left
     // open across a file switch, a new value or a settings change must not write.
-    const write = (value: string | null, allowed: (property: DropdownProperty) => boolean): void => {
+    const write = (value: string | number | null, allowed: (property: DropdownProperty) => boolean): void => {
       if (token !== this.menuToken || !this.installed() || !this.connected) return;
       const { property } = this;
       if (!property || !allowed(property)) return;
@@ -322,7 +322,7 @@ class DropdownPill implements RenderedWidget {
         item
           .setTitle(title)
           .setChecked(current.kind === "option" && current.index === index)
-          .onClick(() => write(label, (now) => now.options.some((o) => o.label === label)));
+          .onClick(() => write(valueOf(label), (now) => now.options.some((o) => o.label === label)));
       });
     });
     if (current.kind !== "empty") {

@@ -8,7 +8,8 @@
   "scripts": {
     "build": "node esbuild.config.mjs production",
     "dev": "node esbuild.config.mjs",
-    "check": "tsc --noEmit && eslint .",
+    "check": "tsc --noEmit && npm run lint",
+    "lint": "eslint .",
     "test": "vitest run"
   },
   "devDependencies": {

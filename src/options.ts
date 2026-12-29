@@ -24,18 +24,27 @@ export type OptionMatch =
   | { kind: "empty" }
   | { kind: "unknown"; raw: unknown };
 
+/** The label that stands for a frontmatter value: text, true/false and whole numbers have one, anything else doesn't. */
+export function labelOf(value: unknown): string | null {
+  return typeof value === "string" || typeof value === "boolean" || Number.isSafeInteger(value) ? String(value) : null;
+}
+
+/** What picking a label writes: a number for a whole number in its plain form (`2`, not `007`), otherwise the text itself. */
+export function valueOf(label: string): string | number {
+  const number = Number(label);
+  return Number.isSafeInteger(number) && String(number) === label ? number : label;
+}
+
 /**
  * Classifies a raw frontmatter value. Labels match exactly (no trimming or case folding),
- * so `2 - high` is unknown rather than coerced to `2 - High`.
+ * so `2 - high` is unknown rather than coerced to `2 - High`. The number 2 matches only the label `2`.
  */
 export function matchOption(value: unknown, options: readonly DropdownOption[]): OptionMatch {
   if (value === undefined || value === null || value === "") return { kind: "empty" };
-  if (typeof value === "string") {
-    const index = options.findIndex((option) => option.label === value);
-    const option = options[index];
-    if (option) return { kind: "option", index, option };
-  }
-  return { kind: "unknown", raw: value };
+  const label = labelOf(value);
+  const index = options.findIndex((option) => option.label === label);
+  const option = options[index];
+  return option ? { kind: "option", index, option } : { kind: "unknown", raw: value };
 }
 
 export const LIGHT_TEXT = "#ffffff";

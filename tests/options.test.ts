@@ -91,10 +91,18 @@ describe("matchOption", () => {
     expect(matchOption(raw, DEFAULT_PRIORITY_OPTIONS)).toEqual({ kind: "unknown", raw });
   });
 
-  it.each([true, false])("keeps the boolean %s unknown when an option has the same text", (value) => {
-    const options = [{ label: String(value), color: "#000000" }];
-    expect(matchOption(value, options)).toEqual({ kind: "unknown", raw: value });
+  it.each([[true, "true"], [false, "false"], [2, "2"], [0, "0"], [-1, "-1"]])("matches the value %j to the label %j", (value, label) => {
+    const options = [{ label: `${label} `, color: "#000000" }, { label, color: "#000000" }];
+    expect(matchOption(value, options)).toMatchObject({ kind: "option", index: 1 });
+    expect(matchOption(label, options)).toMatchObject({ kind: "option", index: 1 });
   });
+
+  it.each<[unknown, string]>([[2.5, "2.5"], [NaN, "NaN"], [Infinity, "Infinity"], [2 ** 53, String(2 ** 53)], [["open"], "open"], [2, "2.0"]])(
+    "doesn't match the value %j to the label %j",
+    (value, label) => {
+      expect(matchOption(value, [{ label, color: "#000000" }])).toEqual({ kind: "unknown", raw: value });
+    },
+  );
 
   it("matches against the options it's given, not the defaults", () => {
     const options = [{ label: "urgent", color: "#000000" }];
