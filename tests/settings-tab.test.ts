@@ -154,6 +154,10 @@ const { screen, FakeTab, FakeModal, FakeButton } = vi.hoisted(() => {
           return screen.focused;
         },
       },
+      /** Keeps capture listeners apart, so `clickThrough` can run them before the control's own. */
+      addEventListener(type: string, listener: EventListener, options?: AddEventListenerOptions): void {
+        EventTarget.prototype.addEventListener.call(this, options?.capture ? `capture ${type}` : type, listener);
+      },
       contains: (el: FakeElement | null) => el !== null && screen.elements.includes(el),
       querySelector: (selector: string) => screen.elements.find((el) => selector === `[aria-label="${el.attributes["aria-label"]}"]`) ?? null,
     });
@@ -200,27 +204,25 @@ function click(label: string): void {
 /** Holds a button down, and returns what releasing it does: a button that was replaced meanwhile gets no click. */
 function hold(label: string, button = 0): () => void {
   const held = control(label);
-  const down = Object.assign(new Event("pointerdown"), { button });
-  const target = {
-    closest: () => held,
-    get isConnected() {
-      return screen.elements.includes(held);
-    },
-  };
-  Object.defineProperty(down, "target", { value: target });
-  tab.containerEl.dispatchEvent(down);
+  press(held, button);
   return () => {
     tab.containerEl.win.dispatchEvent(new Event("pointerup"));
     if (screen.elements.includes(held)) held.dispatchEvent(new Event("click"));
   };
 }
-/** Whether a click passing through the tab reaches the control under it. A key press clicks with a detail of 0. */
-function clickArrives(detail: number): boolean {
-  const passing = Object.assign(new Event("click", { cancelable: true }), { detail });
+/** The pointer goes down on a button, or on empty space. */
+function press(buttonEl: object | null, button = 0): void {
+  const down = Object.assign(new Event("capture pointerdown"), { button });
+  Object.defineProperty(down, "target", { value: { closest: () => buttonEl } });
+  tab.containerEl.dispatchEvent(down);
+}
+/** The click that ends a tap: it passes through the tab to the control. A key press clicks with a detail of 0. */
+function clickThrough(label: string, detail = 1): void {
+  const passing = Object.assign(new Event("capture click", { cancelable: true }), { detail });
   const stop = vi.spyOn(passing, "stopPropagation");
   tab.containerEl.dispatchEvent(passing);
   expect(passing.defaultPrevented).toBe(stop.mock.calls.length > 0);
-  return !passing.defaultPrevented;
+  if (!passing.defaultPrevented) click(label);
 }
 /** Types without leaving the field: only `input` fires. */
 function type(label: string, value: string): void {
@@ -533,14 +535,15 @@ describe("a new property", () => {
     expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
   });
 
-  it("drops the click of a tap whose button was redrawn, but not the next one", () => {
+  it.each(["the old Delete", "empty space"])("drops the click of a tap on %s that a redraw overtook, but not the next one", (place) => {
     enter("Name of property 2", "stage");
-    hold("Delete option 1 of property 2");
+    press(place === "empty space" ? null : control("Delete option 1 of property 2"));
     tab.containerEl.win.dispatchEvent(new Event("pointerup"));
     vi.runAllTimers();
-    expect(clickArrives(1)).toBe(false);
-    hold("Delete option 1 of property 2");
-    expect(clickArrives(1)).toBe(true);
+    clickThrough("Delete option 1 of property 2");
+    expect(labels(1)).toEqual(["alpha", "beta", "Option 3"]);
+    clickThrough("Delete option 1 of property 2");
+    expect(labels(1)).toEqual(["beta", "Option 3"]);
   });
 
   it("keeps the click of a key press after a button was redrawn under the pointer", () => {
@@ -548,7 +551,8 @@ describe("a new property", () => {
     hold("Delete option 1 of property 2");
     tab.containerEl.win.dispatchEvent(new Event("pointercancel"));
     vi.runAllTimers();
-    expect(clickArrives(0)).toBe(true);
+    clickThrough("Delete option 1 of property 2", 0);
+    expect(labels(1)).toEqual(["beta", "Option 3"]);
   });
 
   it("doesn't let a right-click hold up the new options", () => {
